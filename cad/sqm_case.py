@@ -61,6 +61,7 @@ IH = 32.0                 # inner height (8.5 mm headers + Dupont plugs + bend)
 
 # Lid screw lugs, inside the corners. Each starts above the boards on a 45-degree
 # corbel growing out of the two corner walls, so it prints without supports.
+CORNER_R = 5.0            # outer corner radius of the box and lid (inner = CORNER_R - W)
 EAR_X = (IX * 0.28,)       # mounting tabs on the +/-Y walls (the pair nearer the pod was removed)
 LUG_R = 4.0               # lug radius
 LUG_IN = 3.2              # lug centre from each inner wall
@@ -182,6 +183,11 @@ def thread(r_minor, r_major, pitch, height, n=72):
     # slicers report as floating cantilevers)
     return Manifold.extrude(CrossSection(pts), height, max(1, round(turns * n) - 1), 360.0 * turns)
 
+def rbox(x0, y0, z0, x1, y1, z1, r):
+    """Box with its four vertical edges rounded to radius r."""
+    r = max(0.01, min(r, (x1 - x0) / 2 - 0.01, (y1 - y0) / 2 - 0.01))
+    return Manifold.batch_hull([cyl(x, y, z0, z1, r) for x in (x0 + r, x1 - r) for y in (y0 + r, y1 - r)])
+
 def union(parts):
     out = parts[0]
     for p in parts[1:]:
@@ -221,7 +227,7 @@ PANEL_SCREWS = [(POD_X0 + POD_BACK / 2, IY / 2 + s * 20.0) for s in (-1, 1)]
 
 # ---------------------------------------------------------------- base
 def make_base():
-    shell = box(-W, -W, -F, IX + W, IY + W, IH)
+    shell = rbox(-W, -W, -F, IX + W, IY + W, IH, CORNER_R)
     ears = []
     def ear(xc, y_wall, out):
         """Mounting tab: 14 mm wide, 11 mm long, round end, 0.8 mm chamfered top edge."""
@@ -253,7 +259,7 @@ def make_base():
     ])
     shell = shell + pod
 
-    cut = [box(0, 0, 0, IX, IY, IH + 1)]                       # cavity
+    cut = [rbox(0, 0, 0, IX, IY, IH + 1, (CORNER_R - W))]             # cavity (corners follow the outside)
     for xc in EAR_X:                          # ear holes
         cut += [cyl(xc, -W - 5.5, -F - 1, 5, 2.25), cyl(xc, IY + W + 5.5, -F - 1, 5, 2.25)]
     # USB-C window
@@ -274,8 +280,8 @@ def make_base():
 
     so = []
     # tongue on the wall tops that locates the lid (replaces the lid's old lip)
-    so.append(box(-TONGUE_W, -TONGUE_W, IH - 0.01, IX + TONGUE_W, IY + TONGUE_W, IH + TONGUE_H)
-              - box(0, 0, IH - 1, IX, IY, IH + TONGUE_H + 1))
+    so.append(rbox(-TONGUE_W, -TONGUE_W, IH - 0.01, IX + TONGUE_W, IY + TONGUE_W, IH + TONGUE_H, (CORNER_R - W) + TONGUE_W)
+              - rbox(0, 0, IH - 1, IX, IY, IH + TONGUE_H + 1, (CORNER_R - W)))
     # inside corner lugs on 45-degree corbels
     z_full = IH - LUG_DEPTH
     for (x, y), (cx, cy) in zip(LUGS, LUG_CORNERS):
@@ -283,7 +289,7 @@ def make_base():
         disc = cyl(x, y, z_full, z_full + 0.01, LUG_R)
         tip = box(cx - 0.01, cy - 0.01, z_full - drop, cx + 0.01, cy + 0.01, z_full - drop + 0.01)
         lug = Manifold.batch_hull([disc, tip]) + cyl(x, y, z_full, IH, LUG_R)
-        lug = lug ^ box(0, 0, -F, IX, IY, IH)                  # keep it inside the cavity
+        lug = lug ^ box(-1, -1, -F, IX + 1, IY + 1, IH)        # (corner fillet is solid wall anyway)
         so.append(lug - cyl(x, y, z_full + 0.5, IH + 1, STANDOFF_PILOT / 2))
     # GPS cradle: side rails with ledges under the long edges, corner stops at
     # both ends (kept clear of the header pins and the SMA jack). Board drops
@@ -372,12 +378,12 @@ def bayonet_collar():
 
 def make_lid():
     """Modelled in assembly position (bottom face at z = IH). Prints right side up."""
-    lid = box(-W, -W, IH, IX + W, IY + W, LID_TOP)
+    lid = rbox(-W, -W, IH, IX + W, IY + W, LID_TOP, CORNER_R)
     cut = [cyl(x, y, IH - 1, LID_TOP + 1, 1.7) for x, y in LUGS]
     # groove for the base's tongue
     g0, g1 = -TONGUE_W - GROOVE_CLR, GROOVE_CLR
-    cut.append(box(g0, g0, IH - 1, IX - g0, IY - g0, IH + TONGUE_H + 0.3)
-               - box(g1, g1, IH - 2, IX - g1, IY - g1, IH + TONGUE_H + 1))
+    cut.append(rbox(g0, g0, IH - 1, IX - g0, IY - g0, IH + TONGUE_H + 0.3, (CORNER_R - W) - g0)
+               - rbox(g1, g1, IH - 2, IX - g1, IY - g1, IH + TONGUE_H + 1, (CORNER_R - W) - g1))
     tx, ty = TUBE_C
     # TSL2591 pocket (board top flush with the lid top, chip on the tube axis) + header slot
     bcx, bcy = tx - TSL_CHIP_DX, ty - TSL_CHIP_DY
