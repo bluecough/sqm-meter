@@ -223,9 +223,18 @@ PANEL_SCREWS = [(POD_X0 + POD_BACK / 2, IY / 2 + s * 20.0) for s in (-1, 1)]
 def make_base():
     shell = box(-W, -W, -F, IX + W, IY + W, IH)
     ears = []
+    def ear(xc, y_wall, out):
+        """Mounting tab: 14 mm wide, 11 mm long, round end, 0.8 mm chamfered top edge."""
+        r, t, ch = 7.0, 3.5, 0.8
+        yc = y_wall + out * (11.0 - r)                  # centre of the round end
+        y0, y1 = sorted((y_wall, y_wall + out * 0.01))
+        return Manifold.batch_hull([
+            box(xc - r, y0, -F, xc + r, y1, -F + t),       # full width against the wall
+            cyl(xc, yc, -F, -F + t - ch, r),               # round end
+            cyl(xc, yc, -F + t - ch, -F + t, r, r - ch)])  # chamfered top edge
     for xc in EAR_X:
-        ears.append(box(xc - 7, -W - 11, -F, xc + 7, -W, -F + 3.5))
-        ears.append(box(xc - 7, IY + W, -F, xc + 7, IY + W + 11, -F + 3.5))
+        ears.append(ear(xc, -W + 0.01, -1))
+        ears.append(ear(xc, IY + W - 0.01, +1))
     shell = shell + union(ears)
 
     # Modulino pod: back wall + side walls standing on the bed; open front,
