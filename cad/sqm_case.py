@@ -40,7 +40,7 @@ STANDOFF_PILOT = 2.6      # M3 self-tapping (use 2.2 for M2.5)
 GPS_L, GPS_W = 36.0, 26.0         # board length (X, SMA end at +X) and width (Y)
 GPS_PCB_T = 1.6
 GPS_SO_H = 4.0                    # board underside above floor
-GPS_X0 = 3.0                      # header-end board edge from the -X inner wall
+GPS_X0 = 6.0                      # header-end board edge from the -X inner wall (clears the corner lug)
 GPS_BAY = GPS_W + 3.5             # bay width added to the box
 ANT_X, ANT_Y = 62.0, 12.0         # antenna / bulkhead position (box coords)
 ANT_D = 27.5                      # antenna body diameter (for clearance checks)
@@ -56,14 +56,19 @@ USBC_WIN_W, USBC_WIN_H = 14.0, 8.0   # window big enough for a plug's overmould
 USBC_ZC = PCB_T + 1.65               # receptacle centre above PCB underside
 
 IX = BX + BRD_L + 2.5     # inner length
-IY = BY + BRD_W + 2.5     # inner width
+IY = BY + BRD_W + 7.6     # inner width: UNO Q edge clears the +Y corner lugs so it drops straight in
 IH = 32.0                 # inner height (8.5 mm headers + Dupont plugs + bend)
 
-LUG_R, LUG_OFF = 4.0, 1.0 # corner screw lugs (outside the walls)
+# Lid screw lugs, inside the corners. Each starts above the boards on a 45-degree
+# corbel growing out of the two corner walls, so it prints without supports.
+LUG_R = 4.0               # lug radius
+LUG_IN = 3.2              # lug centre from each inner wall
+LUG_DEPTH = 13.0          # full-round lug height below the rim (pilot hole lives here)
 
 # Lid
-LID_T  = 3.0
-LIP_H, LIP_T = 4.0, 1.6
+LID_T  = 4.0            # lid prints right side up (no lip); located by a tongue on the base
+TONGUE_W, TONGUE_H = 1.2, 2.0   # tongue on the inner edge of the base wall tops
+GROOVE_CLR = 0.25               # lid groove clearance around the tongue
 
 # TSL2591 breakout (Adafruit #1980 listing: 19 x 16 mm). Measure yours.
 TSL_BW, TSL_BH = 19.0, 16.0          # board size: X, Y
@@ -71,6 +76,7 @@ TSL_CHIP_DX, TSL_CHIP_DY = 0.0, 1.5  # chip centre offset from board centre
 TSL_PIN_ROW_INSET = 1.4              # header row centre from the -Y board edge
 TSL_PIN_ROW_LEN  = 16.0
 TSL_RELIEF = 2.6                     # clearance above board top for components
+TSL_RELIEF_R = 14.5                  # relief radius at the flange face (covers the board corners)
 
 # Field of view
 FOV_DEG   = 20.0      # full angle (Unihedron SQM-L is ~20 deg FWHM)
@@ -102,8 +108,27 @@ RING_ID    = 20.5     # clears the beam (needs > ~19 mm at that height)
 PAD_H      = 1.4      # pad length below the ring body
 PAD_R0, PAD_R1 = 10.6, 12.3
 N_PADS     = 8
-FLANGE_R, FLANGE_T = 25.0, 6.0
-BOLT_R, BOLT_D = 20.0, 3.4       # 4x M3 tube -> lid
+FLANGE_R, FLANGE_T = 22.0, 4.5
+
+# Quarter-turn bayonet: 3 tabs on the flange drop through gaps in a collar on the
+# lid, then a clockwise twist carries them under the collar's lip. The lip ramps
+# down along the twist, pulling the flange onto a TPU gasket (light seal + lock).
+BAY_N        = 3
+BAY_TAB_W    = 30.0     # tab angular width, deg
+BAY_TAB_OUT  = 2.5      # tab radial reach beyond the flange
+BAY_C        = 3.5      # tab top height at the flange edge (45-deg top face)
+BAY_GAP_W    = 36.0     # entry gap angular width, deg
+BAY_TWIST    = 45.0     # clockwise twist to lock, deg
+BAY_RAMP_DEG = 22.0     # ramp length past the gap edge, deg
+BAY_RAMP     = 0.6      # ramp drop (pulls the flange down this much minus clearance)
+BAY_CLR      = 0.25     # tab-to-lip clearance before the ramp
+BAY_WALL     = 3.0      # collar wall thickness
+BAY_LIP_T    = 1.4      # lip thickness at its inner edge
+
+# TPU gasket under the flange (bead design, like the window gasket)
+TG_RIN, TG_ROUT = 15.0, 21.5
+TG_BASE, TG_BEAD = 0.4, 0.6     # base sits in a 0.4 mm recess, bead stands 0.6 proud
+TG_SQUASH = BAY_RAMP - BAY_CLR + 0.05   # bead compression when locked (stepped ramp adds ~0.03)
 
 # Modulino Thermo (ABX00103): 41 x 25.36 x 1.6 mm, 4x 3.2 mm holes on a
 # 32 x 16 mm pattern (assumed centred), Qwiic on both short edges.
@@ -133,7 +158,7 @@ def cyl(x, y, z0, z1, r, r2=None):
 def xcyl(x0, x1, y, z, r):
     return Manifold.cylinder(x1 - x0, r, r, SEG).rotate([0, 90, 0]).translate([x0, y, z])
 
-def thread(r_minor, r_major, pitch, height, n=120):
+def thread(r_minor, r_major, pitch, height, n=72):
     """Right-hand single-start thread solid (60-ish degree flanks with flats)
     made by twisting a cross-section whose radius follows the thread profile."""
     def prof(u):
@@ -151,7 +176,10 @@ def thread(r_minor, r_major, pitch, height, n=120):
         r = r_minor + (r_major - r_minor) * prof(i / n)
         pts.append((r * math.cos(a), r * math.sin(a)))
     turns = height / pitch
-    return Manifold.extrude(CrossSection(pts), height, int(turns * 24), 360.0 * turns)
+    # one twist step per profile sample, so each vertex lands above its neighbour
+    # and the flanks mesh cleanly (a coarser twist leaves near-flat steps that
+    # slicers report as floating cantilevers)
+    return Manifold.extrude(CrossSection(pts), height, max(1, round(turns * n) - 1), 360.0 * turns)
 
 def union(parts):
     out = parts[0]
@@ -166,11 +194,19 @@ def save(m, name):
     tm.export(os.path.join(OUT, name))
     return tm
 
-LUGS = [(-W - LUG_OFF, -W - LUG_OFF), (IX + W + LUG_OFF, -W - LUG_OFF),
-        (-W - LUG_OFF, IY + W + LUG_OFF), (IX + W + LUG_OFF, IY + W + LUG_OFF)]
+LUGS = [(LUG_IN, LUG_IN), (IX - LUG_IN, LUG_IN), (LUG_IN, IY - LUG_IN), (IX - LUG_IN, IY - LUG_IN)]
+LUG_CORNERS = [(0.0, 0.0), (IX, 0.0), (0.0, IY), (IX, IY)]
 TUBE_C = (IX / 2, IY / 2)                         # tube axis = chip position
-BOLTS = [(TUBE_C[0] + BOLT_R * math.cos(math.radians(a)),
-          TUBE_C[1] + BOLT_R * math.sin(math.radians(a))) for a in (45, 135, 225, 315)]
+LID_TOP = IH + LID_T
+BAY_RCI = FLANGE_R + BAY_TAB_OUT + 0.4          # collar inner wall radius
+BAY_RCO = BAY_RCI + BAY_WALL                    # collar outer radius
+BAY_RLI = FLANGE_R + 0.4                        # lip inner radius (clears the flange)
+BAY_ZB0 = LID_TOP + TG_BEAD                     # flange underside resting on the uncompressed bead
+BAY_LIP_TOP = BAY_ZB0 + BAY_C + BAY_CLR - 0.4 + BAY_LIP_T
+
+def tube_pose():
+    """Assembled tube: (z of flange underside, rotation in degrees) when locked."""
+    return BAY_ZB0 - TG_SQUASH, -BAY_TWIST
 PCB_TOP_Z = STANDOFF_H + PCB_T
 POD_X0 = IX + W + POD_GAP                         # pod back wall, box side
 POD_XI = POD_X0 + POD_BACK                        # pod cavity start
@@ -185,7 +221,6 @@ PANEL_SCREWS = [(POD_X0 + POD_BACK / 2, IY / 2 + s * 20.0) for s in (-1, 1)]
 # ---------------------------------------------------------------- base
 def make_base():
     shell = box(-W, -W, -F, IX + W, IY + W, IH)
-    shell = shell + union([cyl(x, y, -F, IH, LUG_R) for x, y in LUGS])
     ears = []
     for xc in (IX * 0.28, IX * 0.72):
         ears.append(box(xc - 7, -W - 11, -F, xc + 7, -W, -F + 3.5))
@@ -209,7 +244,6 @@ def make_base():
     shell = shell + pod
 
     cut = [box(0, 0, 0, IX, IY, IH + 1)]                       # cavity
-    cut += [cyl(x, y, -F + 4, IH + 1, STANDOFF_PILOT / 2) for x, y in LUGS]
     for xc in (IX * 0.28, IX * 0.72):                          # ear holes
         cut += [cyl(xc, -W - 5.5, -F - 1, 5, 2.25), cyl(xc, IY + W + 5.5, -F - 1, 5, 2.25)]
     # USB-C window
@@ -229,6 +263,18 @@ def make_base():
     base = shell - union(cut)
 
     so = []
+    # tongue on the wall tops that locates the lid (replaces the lid's old lip)
+    so.append(box(-TONGUE_W, -TONGUE_W, IH - 0.01, IX + TONGUE_W, IY + TONGUE_W, IH + TONGUE_H)
+              - box(0, 0, IH - 1, IX, IY, IH + TONGUE_H + 1))
+    # inside corner lugs on 45-degree corbels
+    z_full = IH - LUG_DEPTH
+    for (x, y), (cx, cy) in zip(LUGS, LUG_CORNERS):
+        drop = math.hypot(x - cx, y - cy) + LUG_R + 0.2        # 45 deg along the diagonal
+        disc = cyl(x, y, z_full, z_full + 0.01, LUG_R)
+        tip = box(cx - 0.01, cy - 0.01, z_full - drop, cx + 0.01, cy + 0.01, z_full - drop + 0.01)
+        lug = Manifold.batch_hull([disc, tip]) + cyl(x, y, z_full, IH, LUG_R)
+        lug = lug ^ box(0, 0, -F, IX, IY, IH)                  # keep it inside the cavity
+        so.append(lug - cyl(x, y, z_full + 0.5, IH + 1, STANDOFF_PILOT / 2))
     # GPS cradle: side rails with ledges under the long edges, corner stops at
     # both ends (kept clear of the header pins and the SMA jack). Board drops
     # in; a strip of double-sided foam tape on the ledges holds it.
@@ -277,22 +323,72 @@ def make_panel():
 
 
 # ---------------------------------------------------------------- lid
+def sector(r, a0, a1, z0, z1, steps=24):
+    """Pie-slice prism from angle a0 to a1 (deg, a0 < a1), radius r."""
+    pts = [(0.0, 0.0)] + [(r * math.cos(math.radians(a0 + (a1 - a0) * i / steps)),
+                           r * math.sin(math.radians(a0 + (a1 - a0) * i / steps))) for i in range(steps + 1)]
+    return Manifold.extrude(CrossSection(pts), z1 - z0).translate([0, 0, z0])
+
+def bayonet_collar():
+    """Collar + ramped lip + stops on the lid top, centred on the tube axis (local XY)."""
+    zl = LID_TOP
+    wall = cyl(0, 0, zl - 0.01, BAY_LIP_TOP, BAY_RCO) - cyl(0, 0, zl - 1, BAY_LIP_TOP + 1, BAY_RCI)
+    # lip ring with a 45-degree underside, unramped (d = 0)
+    z_out = BAY_ZB0 + BAY_C + BAY_CLR - (BAY_RCI - FLANGE_R)      # underside height at the wall
+    z_in = BAY_ZB0 + BAY_C + BAY_CLR - (BAY_RLI - FLANGE_R)       # underside height at the inner edge
+    lip0 = (cyl(0, 0, z_out, BAY_LIP_TOP, BAY_RCI + 0.5)
+            - cyl(0, 0, z_out - 0.01, z_in, BAY_RCI, BAY_RLI)
+            - cyl(0, 0, z_out - 1, BAY_LIP_TOP + 1, BAY_RLI))
+    parts = [wall]
+    half_gap, half_tab = BAY_GAP_W / 2, BAY_TAB_W / 2
+    for k in range(BAY_N):
+        g = 360.0 * k / BAY_N
+        e = g - half_gap                       # lip starts clockwise of the gap edge
+        nxt = g - 360.0 / BAY_N + half_gap     # ...and runs to the next gap
+        steps = 11
+        for i in range(steps):                 # ramp: drops BAY_RAMP over BAY_RAMP_DEG
+            a1 = e - BAY_RAMP_DEG * i / steps
+            a0 = e - BAY_RAMP_DEG * (i + 1) / steps
+            d = BAY_RAMP * (i + 0.5) / steps
+            parts.append((lip0 ^ sector(BAY_RCO + 1, a0, a1, z_out - 2, BAY_LIP_TOP + 1)).translate([0, 0, -d])
+                         ^ cyl(0, 0, zl, BAY_LIP_TOP, BAY_RCO))
+        parts.append((lip0 ^ sector(BAY_RCO + 1, nxt, e - BAY_RAMP_DEG, z_out - 2, BAY_LIP_TOP + 1)).translate([0, 0, -BAY_RAMP])
+                     ^ cyl(0, 0, zl, BAY_LIP_TOP, BAY_RCO))
+        # stop: the tab's leading edge lands here after BAY_TWIST
+        stop_a = g - BAY_TWIST - half_tab
+        parts.append(sector(BAY_RCI + 0.5, stop_a - 18.0, stop_a - 0.5, zl - 0.01, BAY_LIP_TOP)
+                     - cyl(0, 0, zl - 1, BAY_LIP_TOP + 1, BAY_RLI))
+    return union(parts)
+
 def make_lid():
-    """Modelled in assembly position (bottom face at z = IH); flipped for printing."""
-    plate = box(-W, -W, IH, IX + W, IY + W, IH + LID_T)
-    plate = plate + union([cyl(x, y, IH, IH + LID_T, LUG_R) for x, y in LUGS])
-    o = CLR
-    lip = (box(o, o, IH - LIP_H, IX - o, IY - o, IH + 0.01)
-           - box(o + LIP_T, o + LIP_T, IH - LIP_H - 1, IX - o - LIP_T, IY - o - LIP_T, IH + 1))
-    lid = plate + lip
-    cut = [cyl(x, y, IH - 1, IH + LID_T + 1, 1.7) for x, y in LUGS]
-    cut += [cyl(x, y, IH - LIP_H - 1, IH + LID_T + 1, BOLT_D / 2) for x, y in BOLTS]
-    bcx, bcy = TUBE_C[0] - TSL_CHIP_DX, TUBE_C[1] - TSL_CHIP_DY
+    """Modelled in assembly position (bottom face at z = IH). Prints right side up."""
+    lid = box(-W, -W, IH, IX + W, IY + W, LID_TOP)
+    cut = [cyl(x, y, IH - 1, LID_TOP + 1, 1.7) for x, y in LUGS]
+    # groove for the base's tongue
+    g0, g1 = -TONGUE_W - GROOVE_CLR, GROOVE_CLR
+    cut.append(box(g0, g0, IH - 1, IX - g0, IY - g0, IH + TONGUE_H + 0.3)
+               - box(g1, g1, IH - 2, IX - g1, IY - g1, IH + TONGUE_H + 1))
+    tx, ty = TUBE_C
+    # TSL2591 pocket (board top flush with the lid top, chip on the tube axis) + header slot
+    bcx, bcy = tx - TSL_CHIP_DX, ty - TSL_CHIP_DY
+    cut.append(box(bcx - TSL_BW / 2 - CLR, bcy - TSL_BH / 2 - CLR, LID_TOP - PCB_T,
+                   bcx + TSL_BW / 2 + CLR, bcy + TSL_BH / 2 + CLR, LID_TOP + 1))
     py = bcy - TSL_BH / 2 + TSL_PIN_ROW_INSET
     cut.append(box(bcx - TSL_PIN_ROW_LEN / 2, py - 1.8, IH - 1,
-                   bcx + TSL_PIN_ROW_LEN / 2, py + 1.8, IH + LID_T + 1))
-    cut.append(cyl(ANT_X, ANT_Y, IH - 1, IH + LID_T + 1, ANT_HOLE / 2))   # SMA bulkhead
-    return lid - union(cut)
+                   bcx + TSL_PIN_ROW_LEN / 2, py + 1.8, LID_TOP + 1))
+    # recess that locates the flange gasket
+    cut.append(cyl(tx, ty, LID_TOP - TG_BASE, LID_TOP + 1, TG_ROUT + 0.2)
+               - cyl(tx, ty, LID_TOP - TG_BASE - 1, LID_TOP + 2, TG_RIN - 0.2))
+    cut.append(cyl(ANT_X, ANT_Y, IH - 1, LID_TOP + 1, ANT_HOLE / 2))   # SMA bulkhead
+    return (lid - union(cut)) + bayonet_collar().translate([tx, ty, 0])
+
+def make_tube_gasket():
+    """TPU ring under the tube flange: thin base + bead (compresses even in hard TPU)."""
+    rp = (TG_RIN + TG_ROUT) / 2
+    base = cyl(0, 0, 0, TG_BASE, TG_ROUT) - cyl(0, 0, -1, TG_BASE + 1, TG_RIN)
+    z0, z1 = TG_BASE - 0.01, TG_BASE + TG_BEAD
+    bead = cyl(0, 0, z0, z1, rp + 0.8, rp + 0.3) - cyl(0, 0, z0 - 0.01, z1 + 0.01, rp - 0.8, rp - 0.3)
+    return base + bead
 
 
 # ---------------------------------------------------------------- FOV tube
@@ -311,12 +407,19 @@ def make_tube():
     zc = zf - 3.0
     body = body + cyl(0, 0, zc - (HOOD_RO - TUBE_RO), zc, TUBE_RO, HOOD_RO) + cyl(0, 0, zc, z_top, HOOD_RO)
 
+    # bayonet tabs on the flange edge, 45-degree top faces
+    tab_ring = (cyl(0, 0, 0, BAY_C, FLANGE_R + BAY_TAB_OUT) ^ cyl(0, 0, 0, BAY_C, FLANGE_R + BAY_C, FLANGE_R)) \
+               - cyl(0, 0, -1, BAY_C + 1, FLANGE_R - 0.5)
+    for k in range(BAY_N):
+        c = 360.0 * k / BAY_N
+        body = body + (tab_ring ^ sector(FLANGE_R + BAY_TAB_OUT + 1, c - BAY_TAB_W / 2, c + BAY_TAB_W / 2, -1, BAY_C + 1))
+
     cut = []
-    bcx, bcy = -TSL_CHIP_DX, -TSL_CHIP_DY
-    cut.append(box(bcx - TSL_BW / 2 - CLR, bcy - TSL_BH / 2 - CLR, -1,
-                   bcx + TSL_BW / 2 + CLR, bcy + TSL_BH / 2 + CLR, PCB_T))
-    cut.append(box(bcx - TSL_BW / 2 + 1.0, bcy - TSL_BH / 2 + 1.0, 0,
-                   bcx + TSL_BW / 2 - 1.0, bcy + TSL_BH / 2 - 1.0, PCB_T + TSL_RELIEF))
+    # component relief over the TSL2591 (the board stays in the lid; the tube turns
+    # over it, so the relief is round: a cylinder plus a 45-degree cone)
+    r_rel = TSL_RELIEF_R
+    cut.append(cyl(0, 0, -1, TSL_RELIEF, r_rel - TSL_RELIEF))
+    cut.append(cyl(0, 0, -0.01, TSL_RELIEF, r_rel, r_rel - TSL_RELIEF))
     cut.append(cyl(0, 0, 0, z0 + 0.01, R_SENSOR))
     cut.append(cyl(0, 0, z0, zf, TUBE_BORE))
     cut.append(cyl(0, 0, zf, z_win + 0.01, WINDOW_D / 2))
@@ -325,7 +428,6 @@ def make_tube():
     # with a lead-in chamfer at the rim
     cut.append(thread(HOOD_BORE_R, HOOD_BORE_R + THREAD_H, THREAD_P, z_top + 1 - z_win).translate([0, 0, z_win]))
     cut.append(cyl(0, 0, z_top - 1.0, z_top + 0.01, HOOD_BORE_R, HOOD_BORE_R + THREAD_H + 0.6))
-    cut += [cyl(x - TUBE_C[0], y - TUBE_C[1], -1, FLANGE_T + 1, BOLT_D / 2) for x, y in BOLTS]
     # drain slots: the hood above the window would otherwise hold rain.
     # Bottom sits at the gasket top so water on the glass runs out.
     for a in (45, 135, 225, 315):
@@ -400,7 +502,8 @@ def make_key():
 if __name__ == "__main__":
     base, lid, tube = make_base(), make_lid(), make_tube()
     save(base, "base.stl")
-    save(lid.mirror([0, 0, 1]).translate([0, 0, IH + LID_T]), "lid.stl")
+    save(lid.translate([0, 0, -IH]), "lid.stl")                      # prints right side up
+    save(make_tube_gasket(), "tube_gasket_TPU.stl")
     save(tube, "fov_tube.stl")
     # retaining ring printed upside down (notched top on the bed, pads up)
     save(make_retainer().mirror([0, 0, 1]).translate([0, 0, RING_H]), "window_ring.stl")

@@ -30,9 +30,10 @@ stl/                     print files, rebuilt by GitHub Actions from cad/sqm_cas
 | File | Material | Orientation / notes |
 |---|---|---|
 | `base.stl` | ASA or PETG, light colour | As exported, no supports |
-| `lid.stl` | ASA or PETG | As exported (upside down) |
+| `lid.stl` | ASA or PETG | As exported (right side up; the bayonet collar prints upward) |
 | `thermo_panel.stl` | ASA or PETG | As exported (outer face down) |
-| `fov_tube.stl` | Black ASA or PETG | Upright, flange down, 0.12–0.16 mm layers |
+| `fov_tube.stl` | Black ASA or PETG | Upright, flange down, supports off, 0.12–0.16 mm layers |
+| `tube_gasket_TPU.stl` | TPU (AMS) | Flat, bead up, 0.1 mm layers, 100 % infill |
 | `window_ring.stl` | Black ASA or PETG | As exported (notches on the bed), 0.12–0.16 mm layers |
 | `window_gasket_TPU.stl` | TPU (AMS) | Flat, bead up, 0.1 mm layers, 100 % infill |
 | `window_ring_key.stl` | Any | Tool for turning the window ring |
@@ -51,11 +52,28 @@ Measure your boards first and adjust: `USBC_YC`, `TSL_BW` / `TSL_BH` / `TSL_CHIP
 
 ## Hardware
 
-- M3 self-tapping screws: 4× lid, 4× UNO Q, 4× Modulino, 2× panel roof
-- 4× M3×12 bolts + nuts: FOV tube to lid
+- M3 self-tapping screws: 4× lid (into the inside corner lugs), 4× UNO Q, 4× Modulino, 2× panel roof
 - 25 mm round glass or IR-cut filter, 0.5 mm (window)
 - SMA female bulkhead → right-angle SMA male pigtail, RG316, 10–15 cm
 - Qwiic cable (Modulino), Dupont F-F jumpers (TSL2591, GPS)
+
+## Assembly: TSL2591 and the twist-lock tube
+
+The FOV tube has a quarter-turn bayonet: no screws.
+
+1. Solder the TSL2591 header with the pins pointing down out of the board's underside.
+2. Put the board face-up in the pocket on the lid top, pins through the slot. The pocket puts
+   the chip on the tube's axis. Hold the board with a small dab of hot glue or double-sided
+   tape, then seal the slot on the underside of the lid with black putty once wired.
+3. Lay the TPU tube gasket, bead up, in the ring recess around the pocket.
+4. Line up the tube's three tabs with the three gaps in the lid collar, drop the tube in, and
+   twist it **clockwise about 45°** until it stops. The lip ramps down as you turn, so it gets
+   firm over the last part of the twist as the gasket squeezes. That pressure is the light
+   seal and stops it working loose.
+5. To remove it, twist anticlockwise and lift.
+
+The lid sits on a tongue along the top of the base walls and is held by 4 screws into the
+inside corner lugs.
 
 ## Wiring (all 3.3 V logic)
 
