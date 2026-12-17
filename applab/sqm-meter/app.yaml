@@ -1,0 +1,9 @@
+name: SQM Meter
+description: TSL2591 sky quality meter + Modulino Thermo + NEO-7M GPS; web UI, ASCOM Alpaca ObservingConditions, NMEA over TCP
+icon: 🌌
+ports:
+  - 5001    # web UI + JSON API
+  - 11111   # ASCOM Alpaca (HTTP)
+  - 10110   # NMEA over TCP
+  - 32227   # Alpaca discovery (UDP)
+bricks: []

@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SQM meter</title>
+<style>
+  :root {
+    --bg: #0b0e14; --panel: #131824; --line: #232b3b; --text: #d9dee8; --dim: #8691a8;
+    --accent: #7fb2ff; --good: #6fd39a; --warn: #f2b94b; --bad: #ff7a7a; --chart: #7fb2ff; --chart2: #f2b94b;
+  }
+  body.night {
+    --bg: #000; --panel: #0d0000; --line: #2a0000; --text: #ff3b30; --dim: #a3221b;
+    --accent: #ff3b30; --good: #ff3b30; --warn: #ff6a4d; --bad: #ff8c75; --chart: #ff3b30; --chart2: #a3221b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; max-width: 100%; align-items: center; gap: 12px; padding: 14px 16px;
+           border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 600; letter-spacing: .02em; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--dim); }
+  .dot.ok { background: var(--good); } .dot.stale { background: var(--warn); }
+  header .sp { flex: 1; }
+  button, input, select { font: inherit; color: var(--text); background: var(--panel);
+           border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+  button { cursor: pointer; } button:hover { border-color: var(--accent); }
+  button.primary { border-color: var(--accent); }
+  button.danger:hover { border-color: var(--bad); color: var(--bad); }
+  main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+  .cards { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim);
+             margin: 0 0 10px; font-weight: 600; display: flex; justify-content: space-between; }
+  .big { font-size: 44px; font-weight: 650; line-height: 1.05; font-variant-numeric: tabular-nums; }
+  .unit { font-size: 15px; color: var(--dim); font-weight: 400; margin-left: 4px; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin-top: 10px;
+        font-variant-numeric: tabular-nums; }
+  .kv dt { color: var(--dim); } .kv dd { margin: 0; text-align: right; }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px;
+         border: 1px solid var(--line); color: var(--dim); }
+  .tag.warn { color: var(--warn); border-color: var(--warn); }
+  .tag.good { color: var(--good); border-color: var(--good); }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  canvas { width: 100%; max-width: 100%; height: 260px; display: block; }
+  .cal { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  .cal form { display: grid; gap: 8px; align-content: start; }
+  .tablewrap { overflow-x: auto; margin-top: 10px; }
+  .cal label { color: var(--dim); font-size: 13px; display: grid; gap: 4px; }
+  .cal p { margin: 0 0 6px; color: var(--dim); font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 5px 6px; border-bottom: 1px solid var(--line); }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--dim); font-weight: 500; }
+  #msg { min-height: 1.4em; font-size: 13px; }
+  #msg.err { color: var(--bad); } #msg.ok { color: var(--good); }
+  a { color: var(--accent); }
+  @media (max-width: 520px) { .big { font-size: 36px; } }
+</style>
+</head>
+<body>
+<header>
+  <span id="dot" class="dot"></span>
+  <h1>SQM meter</h1>
+  <span id="updated" class="tag">connecting…</span>
+  <span class="sp"></span>
+  <span id="svc" class="tag" title="Point ASCOM / NMEA clients here">–</span>
+  <a href="/csv">CSV log</a>
+  <button id="night" title="Red-only display to keep your night vision">Night mode</button>
+</header>
+
+<main>
+  <section class="cards">
+    <div class="card">
+      <h2>Sky brightness <span id="calTag" class="tag">uncalibrated</span></h2>
+      <div class="big"><span id="mpsas">–</span><span class="unit">mag/arcsec²</span></div>
+      <dl class="kv">
+        <dt>Uncertainty</dt><dd id="err">–</dd>
+        <dt>Bortle (est.)</dt><dd id="bortle">–</dd>
+        <dt>Naked-eye limit (est.)</dt><dd id="nelm">–</dd>
+        <dt>Uncalibrated</dt><dd id="uncal">–</dd>
+        <dt>Counts / samples</dt><dd id="cs">–</dd>
+        <dt>Reading age</dt><dd id="sqmAge">–</dd>
+      </dl>
+    </div>
+    <div class="card">
+      <h2>TSL2591 <span id="satTag" class="tag">–</span></h2>
+      <div class="big"><span id="lux">–</span><span class="unit">lux</span></div>
+      <dl class="kv">
+        <dt>Full spectrum</dt><dd id="full">–</dd>
+        <dt>Infrared</dt><dd id="ir">–</dd>
+        <dt>Visible</dt><dd id="vis">–</dd>
+        <dt>Gain</dt><dd id="gain">–</dd>
+        <dt>Integration</dt><dd id="itime">–</dd>
+        <dt>Frame age</dt><dd id="tslAge">–</dd>
+      </dl>
+    </div>
+    <div class="card">
+      <h2>Environment <span id="dewTag" class="tag">–</span></h2>
+      <div class="big"><span id="temp">–</span><span class="unit" id="tempUnit">°F</span></div>
+      <dl class="kv">
+        <dt>Temperature</dt><dd id="tempAlt">–</dd>
+        <dt>Humidity</dt><dd id="rh">–</dd>
+        <dt>Dew point</dt><dd id="dp">–</dd>
+        <dt>Margin to dew</dt><dd id="margin">–</dd>
+        <dt>Reading age</dt><dd id="envAge">–</dd>
+      </dl>
+    </div>
+    <div class="card">
+      <h2>GPS <span id="gpsTag" class="tag">–</span></h2>
+      <div class="big" style="font-size:26px;line-height:1.25"><span id="lat">–</span><br><span id="lon">–</span></div>
+      <dl class="kv">
+        <dt>Decimal</dt><dd id="latlon">–</dd>
+        <dt>Altitude</dt><dd id="alt">–</dd>
+        <dt>Satellites used / seen</dt><dd id="sats">–</dd>
+        <dt>HDOP</dt><dd id="hdop">–</dd>
+        <dt>GPS time (UTC)</dt><dd id="gpsutc">–</dd>
+        <dt>NMEA clients</dt><dd id="nmeac">–</dd>
+      </dl>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>History
+      <span class="row">
+        <select id="hours"><option value="1">1 h</option><option value="6" selected>6 h</option>
+          <option value="12">12 h</option><option value="24">24 h</option><option value="72">72 h</option></select>
+      </span></h2>
+    <canvas id="chart"></canvas>
+    <div class="row" style="margin-top:6px;font-size:13px;color:var(--dim)">
+      <span><span style="color:var(--chart)">●</span> mag/arcsec² (left)</span>
+      <span><span style="color:var(--chart2)">●</span> temperature °F (right)</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Calibration</h2>
+    <div class="kv" style="margin:0 0 14px;max-width:420px">
+      <dt>Applied offset</dt><dd id="cOffset">–</dd>
+      <dt>Mode</dt><dd id="cMode">–</dd>
+      <dt>Spread between sessions</dt><dd id="cSpread">–</dd>
+      <dt>Dark level</dt><dd id="cDark">–</dd>
+    </div>
+    <div class="cal">
+      <form id="fRef">
+        <p><b>1. Against a reference meter.</b> On a clear, moonless night, point a calibrated SQM at
+          zenith next to this one, then enter its reading. The offset is the reference minus the
+          average of this meter's uncalibrated readings over the window. Repeat on a few nights;
+          sessions are averaged.</p>
+        <label>Reference reading (mag/arcsec²)<input name="reference" type="number" step="0.01" min="10" max="23" required></label>
+        <label>Average over last (minutes)<input name="minutes" type="number" value="10" min="1" max="120" required></label>
+        <label>Note (optional)<input name="note" maxlength="80" placeholder="e.g. borrowed SQM-L, transparency good"></label>
+        <button class="primary">Add calibration session</button>
+      </form>
+      <form id="fOff">
+        <p><b>2. Set the offset directly.</b> If you already know it, e.g. from comparing your CSV log
+          with a reference log. This replaces the session average until you add a new session.</p>
+        <label>Offset (mag/arcsec²)<input name="offset" type="number" step="0.001" required></label>
+        <button>Set offset</button>
+      </form>
+      <form id="fDark">
+        <p><b>3. Dark level.</b> Cap the tube completely so no light gets in, wait, then measure.
+          This is subtracted from every reading. Do it before adding reference sessions.</p>
+        <label>Average over last (minutes)<input name="minutes" type="number" value="5" min="1" max="60" required></label>
+        <div class="row"><button>Measure dark</button><button type="button" id="darkClear">Clear dark</button></div>
+      </form>
+    </div>
+    <div id="msg"></div>
+    <div class="tablewrap"><table>
+      <thead><tr><th>Session (UTC)</th><th>Reference</th><th>Measured</th><th>σ</th><th>n</th><th>Temp °C</th><th>Offset</th><th></th></tr></thead>
+      <tbody id="sessions"><tr><td colspan="8" style="color:var(--dim)">No sessions yet.</td></tr></tbody>
+    </table></div>
+    <div class="row" style="margin-top:12px"><button class="danger" id="reset">Reset calibration</button></div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const f1 = (v, d = 1) => v == null ? "–" : Number(v).toFixed(d);
+const cToF = c => c * 9 / 5 + 32;
+let lastHist = null;
+
+try { if (localStorage.getItem("night") === "1") document.body.classList.add("night"); } catch (e) {}
+$("night").onclick = () => {
+  document.body.classList.toggle("night");
+  try { localStorage.setItem("night", document.body.classList.contains("night") ? "1" : "0"); } catch (e) {}
+  if (lastHist) drawChart(lastHist);
+};
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} :
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json();
+  if (j.ok === false) throw new Error(j.error);
+  return j;
+}
+
+function age(s) { return s == null ? "–" : s < 90 ? `${s.toFixed(0)} s` : `${(s / 60).toFixed(1)} min`; }
+function msg(text, ok) { const m = $("msg"); m.textContent = text; m.className = ok ? "ok" : "err"; }
+
+function renderCal(c) {
+  $("cOffset").textContent = (c.offset >= 0 ? "+" : "") + c.offset.toFixed(3);
+  $("cMode").textContent = c.mode === "manual" ? "manual" : `average of ${c.sessions.length} session(s)`;
+  $("cSpread").textContent = c.session_spread == null ? "–" : `±${c.session_spread.toFixed(3)}`;
+  $("cDark").textContent = c.dark_norm ? `${c.dark_norm.toPrecision(3)} (${c.dark_utc.replace("T", " ").slice(0, 16)})` : "none";
+  $("calTag").textContent = c.calibrated ? "calibrated" : "uncalibrated";
+  $("calTag").className = "tag " + (c.calibrated ? "good" : "warn");
+  const tb = $("sessions");
+  tb.innerHTML = c.sessions.length ? "" : '<tr><td colspan="8" style="color:var(--dim)">No sessions yet.</td></tr>';
+  for (const s of c.sessions) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td title="${s.note || ""}">${s.utc.replace("T", " ").slice(0, 16)}</td>
+      <td>${s.reference.toFixed(2)}</td><td>${s.measured_uncal.toFixed(2)}</td><td>${s.std.toFixed(3)}</td>
+      <td>${s.n}</td><td>${f1(s.temp_c)}</td><td>${(s.offset >= 0 ? "+" : "") + s.offset.toFixed(3)}</td>
+      <td><button class="danger" data-id="${s.id}">Delete</button></td>`;
+    tb.appendChild(tr);
+  }
+  tb.querySelectorAll("button[data-id]").forEach(b => b.onclick = async () => {
+    try { renderCal((await api("/api/calibration/session/delete", { id: b.dataset.id })).result); msg("Session deleted.", true); refresh(); }
+    catch (e) { msg(e.message); }
+  });
+}
+
+async function refresh() {
+  try {
+    const d = await api("/api/current");
+    const s = d.sqm, t = d.tsl2591, e = d.environment;
+    const live = t.available && !t.stale;
+    $("dot").className = "dot " + (live ? "ok" : "stale");
+    $("updated").textContent = live ? "live" : "waiting for sensor data";
+
+    $("mpsas").textContent = s.available ? (s.below_dark_floor ? "dark" : f1(s.mpsas, 2)) : "–";
+    $("err").textContent = s.err == null ? "–" : `±${s.err.toFixed(3)}`;
+    $("bortle").textContent = s.bortle ?? "–";
+    $("nelm").textContent = f1(s.nelm);
+    $("uncal").textContent = f1(s.mpsas_uncal, 2);
+    $("cs").textContent = s.available ? `${s.counts} / ${s.samples}` : "–";
+    $("sqmAge").textContent = s.available ? age(s.age_s) + (s.stale ? " (stale)" : "") : "–";
+
+    $("lux").textContent = t.lux == null ? (t.saturated ? "sat." : "–") : (t.lux < 1 ? t.lux.toPrecision(3) : t.lux.toFixed(1));
+    $("full").textContent = t.full ?? "–"; $("ir").textContent = t.ir ?? "–"; $("vis").textContent = t.visible ?? "–";
+    $("gain").textContent = t.gain ?? "–"; $("itime").textContent = t.integration_ms ? `${t.integration_ms} ms` : "–";
+    $("tslAge").textContent = t.available ? age(t.age_s) : "–";
+    $("satTag").textContent = !t.available ? "no data" : !t.ok ? "not detected" : t.saturated ? "saturated" : "ok";
+    $("satTag").className = "tag " + (t.ok && !t.saturated ? "good" : "warn");
+
+    $("temp").textContent = f1(e.temp_f);
+    $("tempAlt").textContent = e.temp_c == null ? "–" : `${e.temp_c.toFixed(1)} °C`;
+    $("rh").textContent = e.rh == null ? "–" : `${e.rh.toFixed(1)} %`;
+    $("dp").textContent = e.dewpoint_f == null ? "–" : `${e.dewpoint_f.toFixed(1)} °F / ${e.dewpoint_c.toFixed(1)} °C`;
+    $("margin").textContent = e.dew_margin_c == null ? "–" : `${e.dew_margin_c.toFixed(1)} °C`;
+    $("envAge").textContent = e.available ? age(e.age_s) : "–";
+    $("dewTag").textContent = !e.available ? "no data" : !e.ok ? "not detected" : e.dew_risk ? "dew risk" : "dry";
+    $("dewTag").className = "tag " + (e.ok && !e.dew_risk ? "good" : "warn");
+
+
+    const g = d.gps || {};
+    $("lat").textContent = g.latitude_dms ?? "–";
+    $("lon").textContent = g.longitude_dms ?? "";
+    $("latlon").textContent = g.latitude == null ? "–" : `${g.latitude.toFixed(5)}, ${g.longitude.toFixed(5)}`;
+    $("alt").textContent = g.altitude_m == null ? "–" : `${g.altitude_m.toFixed(0)} m / ${(g.altitude_m * 3.28084).toFixed(0)} ft`;
+    $("sats").textContent = g.available ? `${g.satellites_used ?? "–"} / ${g.satellites_in_view ?? "–"}` : "–";
+    $("hdop").textContent = g.hdop ?? "–";
+    $("gpsutc").textContent = g.gps_utc ? g.gps_utc.replace("T", " ").replace("+00:00", "") : "–";
+    $("nmeac").textContent = g.available ? g.nmea_clients : "–";
+    $("gpsTag").textContent = !g.available ? "no data" : g.fix ? `${g.fix_type} fix` : "searching";
+    $("gpsTag").className = "tag " + (g.fix ? "good" : "warn");
+    if (d.services) $("svc").textContent = `Alpaca :${d.services.alpaca_port} · NMEA tcp :${d.services.nmea_tcp_port}`;
+    renderCal(d.calibration);
+  } catch (err) {
+    $("dot").className = "dot"; $("updated").textContent = "server unreachable";
+  }
+}
+
+async function loadHistory() {
+  try { lastHist = await api(`/api/history?hours=${$("hours").value}`); drawChart(lastHist); } catch (e) {}
+}
+
+function drawChart(h) {
+  const cv = $("chart"), dpr = window.devicePixelRatio || 1;
+  const W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
+  const css = getComputedStyle(document.body);
+  const col = n => css.getPropertyValue(n).trim();
+  const L = 44, R = 40, T = 10, B = 24, pw = W - L - R, ph = H - T - B;
+  const now = Date.now() / 1000, t0 = now - h.hours * 3600;
+  const X = t => L + (t - t0) / (now - t0) * pw;
+  const sq = h.sqm.filter(p => p.mpsas != null), en = h.environment;
+  g.font = "11px system-ui"; g.fillStyle = col("--dim"); g.strokeStyle = col("--line"); g.lineWidth = 1;
+  // time ticks
+  const step = h.hours <= 1 ? 600 : h.hours <= 12 ? 3600 : h.hours <= 24 ? 3 * 3600 : 12 * 3600;
+  for (let t = Math.ceil(t0 / step) * step; t <= now; t += step) {
+    const x = X(t); g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + ph); g.stroke();
+    const d = new Date(t * 1000);
+    g.fillText(d.getHours().toString().padStart(2, "0") + ":" + d.getMinutes().toString().padStart(2, "0"), x - 14, H - 6);
+  }
+  if (!sq.length && !en.length) { g.fillText("No data in this window yet.", L + 10, T + 20); return; }
+  const series = (pts, key, color, side) => {
+    if (!pts.length) return;
+    let lo = Math.min(...pts.map(p => p[key])), hi = Math.max(...pts.map(p => p[key]));
+    if (hi - lo < 0.5) { const m = (hi + lo) / 2; lo = m - 0.25; hi = m + 0.25; }
+    const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+    const Y = v => T + (1 - (v - lo) / (hi - lo)) * ph;
+    g.fillStyle = color;
+    for (let i = 0; i <= 4; i++) {
+      const v = lo + (hi - lo) * i / 4, y = Y(v);
+      if (side === "L") { g.strokeStyle = col("--line"); g.beginPath(); g.moveTo(L, y); g.lineTo(L + pw, y); g.stroke(); }
+      g.fillText(v.toFixed(key === "mpsas" ? 2 : 1), side === "L" ? 4 : L + pw + 6, y + 4);
+    }
+    g.strokeStyle = color; g.lineWidth = 1.6; g.beginPath();
+    let prev = null;
+    for (const p of pts) {
+      const x = X(p.t), y = Y(p[key]);
+      if (prev && p.t - prev > 300) g.moveTo(x, y); else if (prev) g.lineTo(x, y); else g.moveTo(x, y);
+      prev = p.t;
+    }
+    g.stroke(); g.lineWidth = 1;
+  };
+  series(sq, "mpsas", col("--chart"), "L");
+  series(en.map(p => ({ t: p.t, tf: cToF(p.temp_c) })), "tf", col("--chart2"), "R");
+}
+
+$("fRef").onsubmit = async ev => {
+  ev.preventDefault();
+  const f = new FormData(ev.target);
+  try {
+    const r = (await api("/api/calibration/reference",
+      { reference: +f.get("reference"), minutes: +f.get("minutes"), note: f.get("note") })).result;
+    renderCal(r.calibration);
+    msg(`Session added: offset ${r.session.offset >= 0 ? "+" : ""}${r.session.offset.toFixed(3)} from ${r.session.n} readings.` +
+        (r.warning ? " Warning: " + r.warning : ""), !r.warning);
+    refresh(); loadHistory();
+  } catch (e) { msg(e.message); }
+};
+$("fOff").onsubmit = async ev => {
+  ev.preventDefault();
+  try { renderCal((await api("/api/calibration/offset", { offset: +new FormData(ev.target).get("offset") })).result);
+        msg("Offset set.", true); refresh(); loadHistory(); } catch (e) { msg(e.message); }
+};
+$("fDark").onsubmit = async ev => {
+  ev.preventDefault();
+  try { renderCal((await api("/api/calibration/dark", { minutes: +new FormData(ev.target).get("minutes") })).result);
+        msg("Dark level stored.", true); refresh(); loadHistory(); } catch (e) { msg(e.message); }
+};
+$("darkClear").onclick = async () => {
+  try { renderCal((await api("/api/calibration/dark/clear", {})).result); msg("Dark level cleared.", true); refresh(); }
+  catch (e) { msg(e.message); }
+};
+$("reset").onclick = async () => {
+  if ($("reset").dataset.armed !== "1") {
+    $("reset").dataset.armed = "1"; $("reset").textContent = "Click again to reset everything";
+    setTimeout(() => { $("reset").dataset.armed = ""; $("reset").textContent = "Reset calibration"; }, 4000);
+    return;
+  }
+  try { renderCal((await api("/api/calibration/reset", {})).result); msg("Calibration reset.", true); refresh(); loadHistory(); }
+  catch (e) { msg(e.message); }
+  $("reset").dataset.armed = ""; $("reset").textContent = "Reset calibration";
+};
+$("hours").onchange = loadHistory;
+window.addEventListener("resize", () => lastHist && drawChart(lastHist));
+
+refresh(); loadHistory();
+setInterval(refresh, 3000);
+setInterval(loadHistory, 30000);
+</script>
+</body>
+</html>
