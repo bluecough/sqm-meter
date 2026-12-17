@@ -99,6 +99,56 @@ ASCOM Chooser → **Alpaca → Enable Discovery → Discover Now**, pick **SQM M
 create the driver. If discovery finds nothing, use **Alpaca → Create Alpaca Driver (Admin)**
 and enter the board's IP, port 11111, device 0 under Properties. Give the board a fixed IP.
 
+### GPS on the PC (virtual COM port)
+
+ASCOM has no GPS device type, so the position is not part of the Alpaca device. Instead, the
+board re-serves the NEO-7M's raw NMEA sentences on **TCP port 10110** (NMEA-over-TCP). Most
+astronomy software only reads NMEA from a **serial (COM) port**, so a virtual COM port on the
+PC bridges the two: the software opens `COMx`, and the bridge connects to the board's TCP port
+and passes the sentences through, as if the GPS were plugged into the PC by USB.
+
+**Check the stream first** (PowerShell on the PC):
+
+```powershell
+$c = New-Object Net.Sockets.TcpClient("<board-ip>", 10110)
+$r = New-Object IO.StreamReader($c.GetStream()); 1..10 | % { $r.ReadLine() }; $c.Close()
+```
+
+You should see lines like `$GPRMC,...` and `$GPGGA,...`. Without a fix they still arrive,
+just with empty position fields.
+
+**Set up HW VSP3** (HW group's free Virtual Serial Port; the free version creates one port,
+which is all this needs):
+
+1. Install **HW VSP3** and run it as administrator (creating a COM port needs admin).
+2. On the **Virtual Serial Port** tab:
+   - **Port Name**: a free COM number, e.g. `COM9`
+   - **IP Address**: the board's IP (give the board a fixed IP; see Install)
+   - **Port**: `10110`
+3. On the **Settings** tab, leave **NVT Enable** unchecked. The board sends raw TCP, not
+   Telnet/RFC 2217.
+4. Back on the Virtual Serial Port tab, click **Create COM**. The status should show it
+   connected, and the counters should climb about 8 sentences a second.
+5. If a program asks for a baud rate, use **9600**. A virtual port ignores it, but some
+   software insists on a value.
+
+**Use it in your software**
+
+- **N.I.N.A.**: Options → General → Astrometry → set the GNSS source to **NMEA** and import the
+  location. N.I.N.A. scans COM ports for NMEA data and fills in latitude, longitude and
+  elevation, which it can then sync to the mount. Menu labels vary a little between versions.
+- **Stellarium**: Location window → **Get location from GPS**, with the GPS set to the COM port
+  and 9600 baud.
+- Anything else that takes an "NMEA GPS on COMx" works the same way.
+
+Only one program can open a COM port at a time. If two programs need the GPS, create a
+second virtual port (the paid HW VSP version), or use the web page or
+`curl http://<board-ip>:5001/api/gps` for the second. The ASCOM device's `GPS.Position` action
+also returns the position as JSON for scripts.
+
+**Alternatives**: com0com with com2tcp/hub4com (open source) can do the same bridging, and
+GPSGate can split one GPS across several virtual ports.
+
 ## Calibrate
 
 1. Cap the tube, wait 5 min, then **Measure dark** on the web page.
