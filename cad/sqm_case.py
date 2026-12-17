@@ -61,6 +61,7 @@ IH = 32.0                 # inner height (8.5 mm headers + Dupont plugs + bend)
 
 # Lid screw lugs, inside the corners. Each starts above the boards on a 45-degree
 # corbel growing out of the two corner walls, so it prints without supports.
+EAR_X = (IX * 0.28,)       # mounting tabs on the +/-Y walls (the pair nearer the pod was removed)
 LUG_R = 4.0               # lug radius
 LUG_IN = 3.2              # lug centre from each inner wall
 LUG_DEPTH = 13.0          # full-round lug height below the rim (pilot hole lives here)
@@ -222,7 +223,7 @@ PANEL_SCREWS = [(POD_X0 + POD_BACK / 2, IY / 2 + s * 20.0) for s in (-1, 1)]
 def make_base():
     shell = box(-W, -W, -F, IX + W, IY + W, IH)
     ears = []
-    for xc in (IX * 0.28, IX * 0.72):
+    for xc in EAR_X:
         ears.append(box(xc - 7, -W - 11, -F, xc + 7, -W, -F + 3.5))
         ears.append(box(xc - 7, IY + W, -F, xc + 7, IY + W + 11, -F + 3.5))
     shell = shell + union(ears)
@@ -244,7 +245,7 @@ def make_base():
     shell = shell + pod
 
     cut = [box(0, 0, 0, IX, IY, IH + 1)]                       # cavity
-    for xc in (IX * 0.28, IX * 0.72):                          # ear holes
+    for xc in EAR_X:                          # ear holes
         cut += [cyl(xc, -W - 5.5, -F - 1, 5, 2.25), cyl(xc, IY + W + 5.5, -F - 1, 5, 2.25)]
     # USB-C window
     zc = STANDOFF_H + USBC_ZC
