@@ -5,7 +5,7 @@ GPS has no valid time) to within TOLERANCE_S. If it is further off, e.g. after b
 network, where the board has no battery-backed clock, the app adds the measured offset to every
 timestamp it writes until the clock catches up.
 """
-import socket, statistics, struct, threading, time
+import email.utils, socket, statistics, struct, threading, time, urllib.request
 
 TOLERANCE_S = 2.0          # leave the system clock alone when it is this close
 NTP_EPOCH = 2208988800     # 1900-01-01 to 1970-01-01
@@ -33,6 +33,23 @@ def sntp(host, timeout=3.0):
     return ((t2 - t1) + (t3 - t4)) / 2, (t4 - t1) - (t3 - t2), stratum
 
 
+HTTP_TIME_URLS = ("https://www.google.com/generate_204", "http://www.google.com/generate_204")
+
+
+def http_time(url, timeout=4.0):
+    """Clock offset from a web server's Date header (1 s resolution, so +-0.5 s).
+    Used when UDP port 123 is blocked but the web is reachable."""
+    req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "sqm-meter"})
+    t1 = time.time()
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        date = r.headers.get("Date")
+    t4 = time.time()
+    if not date:
+        raise OSError("no Date header")
+    ts = email.utils.parsedate_to_datetime(date).timestamp() + 0.5
+    return ts - (t1 + t4) / 2, t4 - t1
+
+
 class Clock:
     def __init__(self, gps, server_fn):
         self.gps = gps
@@ -40,6 +57,7 @@ class Clock:
         self.applied = 0.0
         self.source = "system"
         self.ntp = {}                         # last result or error
+        self.browser = []                     # (system time, offset) from open web pages
         self.lock = threading.Lock()
         self.wake = threading.Event()
 
@@ -57,8 +75,9 @@ class Clock:
         return None
 
     def choose(self):
-        g, n = self.gps_offset(), self.ntp_offset()
-        src, off = ("GPS", g) if g is not None else ("NTP", n) if n is not None else ("system", None)
+        g, n, b = self.gps_offset(), self.ntp_offset(), self.browser_offset()
+        src, off = (("GPS", g) if g is not None else (self.ntp.get("method", "NTP"), n) if n is not None
+                    else ("browser", b) if b is not None else ("system", None))
         want = 0.0 if off is None or abs(off) < TOLERANCE_S else off
         with self.lock:
             self.source = src
@@ -70,17 +89,43 @@ class Clock:
         if not server:
             self.ntp = {"server": "", "error": "NTP is off", "checked": time.time()}
             return self.ntp
+        errors = []
         try:
             off, rtt, stratum = sntp(server)
-            self.ntp = {"server": server, "offset_s": off, "delay_s": rtt, "stratum": stratum,
-                        "checked": time.time(), "error": None}
+            self.ntp = {"server": server, "method": "NTP", "offset_s": off, "delay_s": rtt,
+                        "stratum": stratum, "checked": time.time(), "error": None}
         except (OSError, socket.timeout, IndexError) as e:
-            self.ntp = {**{k: v for k, v in self.ntp.items() if k in ("offset_s", "delay_s", "stratum", "ok_at")},
-                        "server": server, "checked": time.time(), "error": str(e) or type(e).__name__}
-        else:
+            errors.append(f"NTP: {e or type(e).__name__}")
+            for url in HTTP_TIME_URLS:                   # UDP 123 blocked? try a web server's clock
+                try:
+                    off, rtt = http_time(url)
+                    self.ntp = {"server": url.split("/")[2], "method": "web", "offset_s": off,
+                                "delay_s": rtt, "stratum": None, "checked": time.time(),
+                                "error": None, "ntp_error": errors[0]}
+                    break
+                except (OSError, ValueError, TypeError) as e2:
+                    errors.append(f"web: {e2 or type(e2).__name__}")
+            else:
+                self.ntp = {**{k: v for k, v in self.ntp.items()
+                               if k in ("offset_s", "delay_s", "stratum", "ok_at", "method")},
+                            "server": server, "checked": time.time(), "error": "; ".join(errors)}
+        if not self.ntp.get("error"):
             self.ntp["ok_at"] = self.ntp["checked"]
         self.choose()
         return self.ntp
+
+    def browser_sample(self, client_ms):
+        """A web page open on another computer reports its clock (those are usually NTP-synced);
+        used only when there is neither GPS time nor network time."""
+        off = float(client_ms) / 1000.0 - time.time()
+        with self.lock:
+            self.browser = [x for x in self.browser if time.time() - x[0] < 600][-29:] + [(time.time(), off)]
+        self.choose()
+
+    def browser_offset(self):
+        with self.lock:
+            v = [o for t, o in self.browser if time.time() - t < 600]
+        return statistics.median(v) if v else None
 
     def run(self):
         """Background loop: NTP every 15 min (every minute until it works), re-choose every 10 s."""
@@ -107,4 +152,7 @@ class Clock:
                 "ntp_delay_s": r(n.get("delay_s")) if ok_at else None,
                 "ntp_stratum": n.get("stratum") if ok_at else None,
                 "ntp_age_s": round(time.time() - ok_at) if ok_at else None,
-                "ntp_error": n.get("error"), "system_time": time.time(), "time": self.now()}
+                "ntp_method": n.get("method") if ok_at else None,
+                "ntp_error": n.get("error") or n.get("ntp_error"),
+                "browser_offset_s": r(self.browser_offset()),
+                "system_time": time.time(), "time": self.now()}

@@ -31,6 +31,7 @@ calibration (zero point, offset, dark), keeps history, logs CSV, and serves:
   POST /api/location/zip          {"zip": "10001"}   look up and use when the GPS has no fix
   POST /api/location/manual       {"lat": 40.75, "lon": -73.99, "place": "back yard"}
   POST /api/location/clear
+  POST /api/time/browser          {"t": <ms since 1970>}  the web page's clock, last-resort time
 
 Also started:
   TCP 10110   raw NMEA stream from the GPS (NMEA-over-TCP) for PC software
@@ -714,7 +715,9 @@ def act_manual(body):
     if not (-90 <= lat <= 90 and -180 <= lon <= 180):
         raise ValueError("latitude must be -90..90 and longitude -180..180")
     with lock:
-        settings["manual"] = {"zip": None, "place": str(body.get("place") or "")[:60] or None,
+        z = str(body.get("zip") or "").strip()
+        settings["manual"] = {"zip": z if re.fullmatch(r"\d{5}", z) else None,
+                              "place": str(body.get("place") or "")[:60] or None,
                               "lat": round(lat, 5), "lon": round(lon, 5)}
         save_settings()
     return site_view()
@@ -736,7 +739,11 @@ def act_ntp(body):
     CLOCK.check_ntp()                              # network: outside the main lock
     return CLOCK.status()
 
-NOLOCK = {"/api/location/zip": act_zip, "/api/location/manual": act_manual,
+def act_browser_time(body):
+    CLOCK.browser_sample(body["t"])
+    return {"source": CLOCK.source}
+
+NOLOCK = {"/api/time/browser": act_browser_time, "/api/location/zip": act_zip, "/api/location/manual": act_manual,
           "/api/location/clear": act_location_clear, "/api/time/ntp": act_ntp}
 
 ACTIONS = {"/api/calibration/reference": act_reference,

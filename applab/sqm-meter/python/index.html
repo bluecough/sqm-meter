@@ -163,6 +163,7 @@
         <dt>Clock</dt><dd id="clkUse">–</dd>
         <dt>GPS time vs board clock</dt><dd id="clkGps">–</dd>
         <dt>NTP vs board clock</dt><dd id="clkNtp">–</dd>
+        <dt>This browser vs board clock</dt><dd id="clkBr">–</dd>
       </dl>
       <form id="fZip" class="row">
         <label>ZIP code <input name="zip" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="10001" style="width:7em" required></label>
@@ -442,8 +443,10 @@ function renderLT(t, l) {
   $("clkUse").textContent = t.corrected ? `corrected ${secs(t.applied_offset_s)} from ${t.source}`
     : t.source === "system" ? "board clock (no GPS time or NTP yet)" : `board clock, checked against ${t.source}`;
   $("clkGps").textContent = t.gps_offset_s == null ? "no valid GPS time" : secs(t.gps_offset_s);
-  $("clkNtp").textContent = t.ntp_offset_s == null ? (t.ntp_error ? `not available (${t.ntp_error})` : "checking…")
-    : `${secs(t.ntp_offset_s)} · ${t.ntp_server}, ${age(t.ntp_age_s)} ago` + (t.ntp_error ? " (last check failed)" : "");
+  $("clkNtp").title = t.ntp_error || "";
+  $("clkNtp").textContent = t.ntp_offset_s == null ? (t.ntp_error ? (t.ntp_server ? "board can't reach it (hover for details)" : "off") : "checking…")
+    : `${secs(t.ntp_offset_s)} · ${t.ntp_server}${t.ntp_method === "web" ? " (web clock, NTP blocked)" : ""}, ${age(t.ntp_age_s)} ago`;
+  $("clkBr").textContent = t.browser_offset_s == null ? "–" : secs(t.browser_offset_s) + (t.source === "browser" ? " (in use)" : "");
   $("locTag").textContent = `${u ? { gps: "GPS", last_gps: "last GPS", zip: "ZIP", manual: "manual" }[u.source] : "no location"} · ${t.source} time`;
   $("locTag").className = "tag " + (u && t.source !== "system" ? "good" : "warn");
   const f = $("fNtp").elements.server;
@@ -452,8 +455,19 @@ function renderLT(t, l) {
 $("fNtp").elements.server.oninput = e => e.target.dataset.touched = "1";
 $("fZip").onsubmit = async ev => {
   ev.preventDefault(); ltMsg("Looking up…", true);
+  const zip = String(new FormData(ev.target).get("zip")).trim();
+  if (!/^\d{5}$/.test(zip)) return ltMsg("Enter a 5-digit US ZIP code.");
   try {
-    const r = (await api("/api/location/zip", { zip: new FormData(ev.target).get("zip") })).result;
+    let r;
+    try {            // look it up from this computer first: works even if the board can't reach the internet
+      const q = await fetch(`https://api.zippopotam.us/us/${zip}`);
+      if (q.status === 404) return ltMsg(`ZIP code ${zip} not found.`);
+      const p = (await q.json()).places[0];
+      r = (await api("/api/location/manual", { zip, place: `${p["place name"]}, ${p["state abbreviation"]}`,
+                                               lat: +(+p.latitude).toFixed(4), lon: +(+p.longitude).toFixed(4) })).result;
+    } catch (e) {    // no internet here either: let the board try
+      r = (await api("/api/location/zip", { zip })).result;
+    }
     ltMsg(`Using ZIP ${r.manual.zip}: ${r.manual.place} (${r.manual.lat}, ${r.manual.lon}) when the GPS has no fix.`, true);
     refresh(); loadTrends();
   } catch (e) { ltMsg(e.message); }
@@ -1043,6 +1057,9 @@ setInterval(refresh, 3000);
 setInterval(loadHistory, 30000);
 setInterval(loadLogs, 60000);
 setInterval(loadTrends, 300000);
+// this computer's clock, as the last-resort time reference when the board has neither GPS nor network time
+const sendClock = () => api("/api/time/browser", { t: Date.now() }).catch(() => {});
+sendClock(); setInterval(sendClock, 60000);
 </script>
 </body>
 </html>

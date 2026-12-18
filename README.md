@@ -238,16 +238,18 @@ curl -X POST -H "Content-Type: application/json" -d '{"date":"2026-12-01","dry_r
 The **Location and time** card on the web page sets the fallbacks used when the GPS has no fix
 (indoors, antenna unplugged, cold start):
 
-- **Location:** enter a US ZIP code and press **Look up and use**. The board looks it up
-  (zippopotam.us, free, no account) and stores the coordinates. If the lookup fails, or you're
-  outside the US, open **Enter latitude and longitude instead**. Order of use: a live GPS fix,
-  then the ZIP / entered location, then the last GPS position seen. It sets where each night's
-  log file starts and drives twilight and Moon times in Trends.
+- **Location:** enter a US ZIP code and press **Look up and use**. Your browser looks it up
+  (zippopotam.us, free, no account) and sends the coordinates to the board, so the board itself
+  doesn't need internet; if the browser can't reach the service, the board tries. Or open
+  **Enter latitude and longitude instead**. Order of use: a live GPS fix, then the ZIP / entered
+  location, then the last GPS position seen. It sets where each night's log file starts and
+  drives twilight and Moon times in Trends.
 - **Time:** the board has no battery-backed clock, so it can be wrong after booting without
-  network. The app checks its clock against GPS time when there is a fix, and against an NTP
-  server (default `pool.ntp.org`) when there isn't; NTP is checked every 15 minutes. While the
-  board clock agrees to within 2 s it is used as is; otherwise the measured offset is added to
-  every timestamp (logs, history, Alpaca). Leave the NTP server blank to turn NTP off.
+  network. The app checks its clock against, in order: GPS time (when there is a fix), an NTP
+  server (default `pool.ntp.org`, every 15 min), a web server's clock if NTP's UDP port 123 is
+  blocked, and finally the clock of the computer that has the web page open. While the board
+  clock agrees to within 2 s it is used as is; otherwise the measured offset is added to every
+  timestamp (logs, history, Alpaca). Leave the NTP server blank to turn NTP off.
 
 Same from the command line:
 
