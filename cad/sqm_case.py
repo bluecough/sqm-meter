@@ -92,7 +92,8 @@ R_SENSOR  = 1.25      # aperture radius just above the chip
 TUBE_BORE = 10.5      # bore radius between baffles
 TUBE_RO   = 16.0      # tube outer radius
 N_BAFFLES = 5
-WINDOW_D, WINDOW_T = 25.4, 2.2   # 25 mm IR-cut filter / glass window seat
+GLASS_D    = 20.0     # your window glass diameter
+WINDOW_D, WINDOW_T = GLASS_D + 0.4, 2.2   # glass pocket diameter (0.2 mm radial clearance)
 DEW_SHIELD = 15.0     # straight hood above the window
 DRAIN_W   = 2.5       # width of the 4 drain slots at window level
 
@@ -100,19 +101,18 @@ DRAIN_W   = 2.5       # width of the 4 drain slots at window level
 # clamped by a bayonet cap that is also the dew shield. 3 lugs inside the cap drop through gaps
 # in a collar round the tube top; a 45-degree clockwise twist carries them under the collar,
 # whose ramped underside pulls the cap down so its pads squash the gasket bead under the glass.
-GLASS_T    = 0.5      # your glass thickness
+GLASS_T    = 1.0      # your glass thickness
 # Gasket: thin base + raised bead under the cap's pads. A bead compresses
 # even in hard AMS-compatible TPU (~68D), where a flat washer barely gives.
 GASKET_BASE = 0.4     # flat base thickness
 GASKET_BEAD = 0.6     # bead height above the base
 GASKET_T   = GASKET_BASE + GASKET_BEAD   # uncompressed stack height
-GASKET_ID  = 17.0     # > field-stop opening (15.9 mm)
-RIM_H      = 1.0      # pocket depth above the field stop; the glass top stays above the rim
-PAD_H      = 1.2      # pads under the cap plate (the gaps between them drain the glass)
-PAD_R0, PAD_R1 = 10.6, 12.3
+GASKET_ID  = 16.8     # > field-stop opening (15.9 mm)
+RIM_H      = 1.4      # pocket depth above the field stop; the glass top stays above the rim
+PAD_H      = 0.8      # pads under the cap plate (the gaps between them drain the glass)
+PAD_R0, PAD_R1 = 8.75, 9.9   # on the glass edge, outside the beam
 N_PADS     = 8
 CAP_PLATE_T = 2.0
-CAP_BORE_R = 10.25    # plate opening, clears the 20-degree beam
 DEW_R, DEW_WALL = 13.0, 2.0
 CAP_WALL   = 2.2
 CAP_DRAIN_W = 3.0
@@ -483,6 +483,11 @@ def win_geometry():
             "z_lb": z_lt - WB_LUG_TIP, "z_plate0": z_glass + PAD_H,
             "z_plate1": z_glass + PAD_H + CAP_PLATE_T, "z_top": z_glass + DEW_SHIELD}
 
+def beam_r(z):
+    """Radius of the cone holding every ray that can reach the sensor, at height z (tube coords)."""
+    r_top, _, zf = tube_geometry()
+    return r_top + (r_top + R_SENSOR) / TUBE_L * (z - zf)
+
 def window_collar():
     """Collar round the tube top: 3 entry gaps, a 45-degree underside that ramps down along the
     clockwise twist, and a stop under it for each lug. Prints without supports."""
@@ -518,13 +523,15 @@ def make_cap():
     so = WB_SLEEVE_R + CAP_WALL
     dew_o = DEW_R + DEW_WALL
     zp0, zp1, zt = w["z_plate0"], w["z_plate1"], w["z_top"]
+    bore0 = beam_r(zp0) + 0.3                  # plate opening at its underside
     sleeve = cyl(0, 0, w["z_lb"], zp1, so) - cyl(0, 0, w["z_lb"] - 1, zp0, WB_SLEEVE_R)
-    plate = cyl(0, 0, zp0 - 0.01, zp1, so) - cyl(0, 0, zp0 - 1, zp1 + 1, CAP_BORE_R)
+    plate = cyl(0, 0, zp0 - 0.01, zp1, so)
     cone_h = so - dew_o
-    shield = (cyl(0, 0, zp1 - 0.01, zp1 + cone_h, so, dew_o) + cyl(0, 0, zp1 + cone_h - 0.01, zt, dew_o)
-              - cyl(0, 0, zp1 - 0.02, zp1 + (DEW_R - CAP_BORE_R) + 0.01, CAP_BORE_R, DEW_R)
-              - cyl(0, 0, zp1 + (DEW_R - CAP_BORE_R), zt + 1, DEW_R))
-    cap = (sleeve + plate + shield) - cyl(0, 0, zp0 - 1, zp1 + 0.02, CAP_BORE_R)
+    shield = cyl(0, 0, zp1 - 0.01, zp1 + cone_h, so, dew_o) + cyl(0, 0, zp1 + cone_h - 0.01, zt, dew_o)
+    fh = DEW_R - bore0                         # 45-degree funnel up to the dew-shield bore
+    bore = (cyl(0, 0, zp0 - 1, zp0 + 0.01, bore0) + cyl(0, 0, zp0, zp0 + fh + 0.01, bore0, DEW_R)
+            + cyl(0, 0, zp0 + fh, zt + 1, DEW_R))
+    cap = (sleeve + plate + shield) - bore
     # lugs: 45-degree top faces that bear on the collar's underside
     lug_ring = (cyl(0, 0, w["z_lb"], w["z_lt"] + (WB_SLEEVE_R - WB_LUG_IN), WB_SLEEVE_R + 0.01)
                 - cyl(0, 0, w["z_lb"] - 1, w["z_lt"] + 3, WB_LUG_IN)
@@ -550,8 +557,8 @@ def make_gasket():
     base = cyl(0, 0, 0, GASKET_BASE, WINDOW_D / 2 - 0.2) - cyl(0, 0, -1, GASKET_BASE + 1, GASKET_ID / 2)
     rp = (PAD_R0 + PAD_R1) / 2
     z0, z1 = GASKET_BASE - 0.01, GASKET_T
-    bead = (cyl(0, 0, z0, z1, rp + 0.8, rp + 0.3)
-            - cyl(0, 0, z0 - 0.01, z1 + 0.01, rp - 0.8, rp - 0.3))
+    bead = (cyl(0, 0, z0, z1, rp + 0.6, rp + 0.25)
+            - cyl(0, 0, z0 - 0.01, z1 + 0.01, rp - 0.6, rp - 0.25))
     return base + bead
 
 

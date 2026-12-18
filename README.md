@@ -49,7 +49,7 @@ python3 cad/sqm_case.py        # writes the STLs next to the script
 ```
 
 Measure your boards first and adjust: `USBC_YC`, `TSL_BW` / `TSL_BH` / `TSL_CHIP_DX` /
-`TSL_CHIP_DY`, `GPS_L` / `GPS_W` / `GPS_SO_H`, `GLASS_T`, `WB_CLR` / `WB_RAMP` (window cap fit), `GASKET_BEAD`.
+`TSL_CHIP_DY`, `GPS_L` / `GPS_W` / `GPS_SO_H`, `GLASS_D` / `GLASS_T`, `WB_CLR` / `WB_RAMP` (window cap fit), `GASKET_BEAD`.
 
 ## Hardware
 
@@ -64,7 +64,7 @@ Measure your boards first and adjust: `USBC_YC`, `TSL_BW` / `TSL_BH` / `TSL_CHIP
 Also:
 
 - M3 self-tapping screws: 4× lid, button head, 10–14 mm (into the inside corner lugs), 4× UNO Q, 4× Modulino, 2× panel roof
-- 25 mm round glass or IR-cut filter, 0.5 mm (window)
+- 20 mm round glass, 1 mm thick (window); set `GLASS_D` / `GLASS_T` in `cad/sqm_case.py` for other sizes
 - SMA female bulkhead → right-angle SMA male pigtail, RG316, 10–15 cm
 - Qwiic cable (Modulino), Dupont F-F jumpers (TSL2591, GPS)
 
