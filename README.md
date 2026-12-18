@@ -201,7 +201,9 @@ The app writes one CSV per night to `~/ArduinoApps/sqm-meter/python/logs/` on th
 `sqm_YYYY-MM-DD.csv` for the evening the night starts. A night runs from local solar noon to
 noon (from the GPS longitude; the board's time zone until the first fix), so a whole session
 lands in one file. Each row is the average of one minute of readings, about 1,440 rows and
-roughly 250 KB per day.
+roughly 250 KB per day. Temperature and humidity are logged every minute even in daylight,
+when the light sensor is saturated. The History chart (up to 72 h) is rebuilt from these files
+when the app starts, so a reboot doesn't clear it.
 
 Manage them in the **Log files** section of the web page:
 

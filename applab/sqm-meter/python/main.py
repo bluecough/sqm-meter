@@ -31,7 +31,7 @@ Also started:
   TCP 11111   ASCOM Alpaca ObservingConditions device (see alpaca.py)
   UDP 32227   Alpaca discovery
 """
-import csv, json, math, os, re, statistics, threading, time, traceback, uuid
+import csv, io, json, math, os, re, statistics, threading, time, traceback, uuid
 from collections import deque
 from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -72,7 +72,7 @@ env = {}                             # latest environment
 sqm = {}                             # latest completed SQM reading
 sqm_hist = deque(maxlen=20000)       # raw readings (t, raw_norm, counts, samples, gain), for calibration
 chart_hist = deque(maxlen=72 * 60 + 60)   # one point per minute (t, mean raw_norm), for the chart
-env_hist = deque(maxlen=30000)       # (t, temp_c, rh)
+env_hist = deque(maxlen=72 * 60 + 60)     # one point per minute (t, temp_c, rh), for the chart
 acc = {"m": None}                    # readings of the minute being averaged
 
 
@@ -245,26 +245,29 @@ def on_env_update(temp_c, rh, ok):
     with lock:
         env.update(temp_c=temp_c, rh=rh, ok=bool(ok), t=now)
         if ok:
-            env_hist.append((now, temp_c, rh))
+            roll_minute(now)
+            acc["tc"] += temp_c; acc["rh"] += rh; acc["ne"] += 1
 
 def flush_minute():
     """Write the averaged minute (lock held): one CSV row and one chart point."""
-    if acc.get("m") is None or acc["n"] == 0:
+    if acc.get("m") is None or (acc["n"] == 0 and acc["ne"] == 0):
         acc["m"] = None
         return
     t0 = acc["m"] * 60
-    rn = acc["rn"] / acc["n"]
-    chart_hist.append((t0 + 30, rn))
-    m, u = to_mpsas(rn), uncal_mpsas(rn)
-    e = env if env.get("ok") and t0 + 60 - env.get("t", 0) < STALE_S + 60 else {}
-    td = dew_point(e["temp_c"], e["rh"]) if e and e["rh"] > 0 else None
-    row = {"utc": utc(t0), "readings": acc["n"], "mpsas": r(m, 3), "mpsas_uncal": r(u, 3),
-           "err": r(1.0857 / math.sqrt(acc["counts"]), 4) if acc["counts"] > 0 else None,
-           "raw_norm": f"{rn:.6g}", "counts": acc["counts"], "samples": acc["samples"],
-           "gain_idx": acc["gain"], "temp_c": r(e.get("temp_c"), 2),
-           "rh": r(e.get("rh"), 1), "dewpoint_c": r(td, 2),
-           "zero_point": cal["zero_point"], "offset": r(current_offset(), 3),
-           "dark_norm": cal["dark_norm"]}
+    row = {"utc": utc(t0), "readings": acc["n"], "zero_point": cal["zero_point"],
+           "offset": r(current_offset(), 3), "dark_norm": cal["dark_norm"]}
+    if acc["n"]:          # in bright daylight the sensor saturates and only the environment is logged
+        rn = acc["rn"] / acc["n"]
+        chart_hist.append((t0 + 30, rn))
+        row.update(mpsas=r(to_mpsas(rn), 3), mpsas_uncal=r(uncal_mpsas(rn), 3),
+                   err=r(1.0857 / math.sqrt(acc["counts"]), 4) if acc["counts"] > 0 else None,
+                   raw_norm=f"{rn:.6g}", counts=acc["counts"], samples=acc["samples"],
+                   gain_idx=acc["gain"])
+    if acc["ne"]:
+        tc, rh = acc["tc"] / acc["ne"], acc["rh"] / acc["ne"]
+        env_hist.append((t0 + 30, tc, rh))
+        td = dew_point(tc, rh) if rh > 0 else None
+        row.update(temp_c=r(tc, 2), rh=r(rh, 1), dewpoint_c=r(td, 2))
     g = gps.view()
     if g.get("fix"):
         row.update(gps_lat=g["latitude"], gps_lon=g["longitude"], gps_alt_m=g["altitude_m"],
@@ -305,6 +308,13 @@ def upgrade_header(path):
         w.writerows(rows)
     os.replace(tmp, path)
 
+def roll_minute(now):
+    """Start a new minute (lock held), writing out the previous one."""
+    minute = int(now // 60)
+    if acc.get("m") != minute:
+        flush_minute()
+        acc.update(m=minute, rn=0.0, n=0, counts=0, samples=0, gain=0, tc=0.0, rh=0.0, ne=0)
+
 def on_sqm_update(counts, samples, gain_idx):
     if samples <= 0:
         return
@@ -313,25 +323,91 @@ def on_sqm_update(counts, samples, gain_idx):
     with lock:
         sqm.update(counts=counts, samples=samples, gain_idx=gain_idx, raw_norm=rn, t=now)
         sqm_hist.append((now, rn, counts, samples, gain_idx))
-        minute = int(now // 60)
-        if acc.get("m") != minute:
-            flush_minute()
-            acc.update(m=minute, rn=0.0, n=0, counts=0, samples=0, gain=gain_idx)
+        roll_minute(now)
         acc["rn"] += rn; acc["n"] += 1
         acc["counts"] += counts; acc["samples"] += samples; acc["gain"] = gain_idx
 
-def seed_chart():
-    """Refill the chart from the last few nightly files after a restart."""
-    since = time.time() - 72 * 3600
+HIST_S = 72 * 3600
+
+def _ts(v):
+    return datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
+
+def _num(v):
+    try:
+        return float(v) if v not in (None, "") else None
+    except ValueError:
+        return None
+
+def seed_history():
+    """After a restart, refill the history chart (SQM and temperature) from the logs."""
+    since = time.time() - HIST_S
+    sq, en = {}, {}
     for name in sorted(n for n in os.listdir(LOG_DIR) if NIGHT_RE.match(n))[-4:]:
         try:
             with open(os.path.join(LOG_DIR, name), newline="") as f:
                 for row in csv.DictReader(f):
-                    t = datetime.fromisoformat(row["utc"].replace("Z", "+00:00")).timestamp() + 30
-                    if t >= since and row.get("raw_norm"):
-                        chart_hist.append((t, float(row["raw_norm"])))
+                    t = _ts(row["utc"]) + 30
+                    if t < since:
+                        continue
+                    rn, tc, rh = _num(row.get("raw_norm")), _num(row.get("temp_c")), _num(row.get("rh"))
+                    if rn is not None:
+                        sq[t] = rn
+                    if tc is not None and rh is not None:
+                        en[t] = (tc, rh)
         except (OSError, ValueError, KeyError):
             continue
+    merge_history(sq, en)
+    # data from before the nightly logs existed: the old one-row-per-reading sqm_log.csv
+    threading.Thread(target=seed_legacy, args=(since,), daemon=True).start()
+
+def merge_history(sq, en):
+    with lock:
+        for t, rn in chart_hist:              # what is already in memory wins
+            sq[t] = rn
+        for t, tc, rh in env_hist:
+            en[t] = (tc, rh)
+        chart_hist.clear(); chart_hist.extend(sorted(sq.items()))
+        env_hist.clear(); env_hist.extend((t, *v) for t, v in sorted(en.items()))
+
+def seed_legacy(since):
+    if not os.path.exists(LOG_FILE):
+        return
+    try:
+        with open(LOG_FILE, "rb") as f:
+            header = f.readline()
+            start, pos, chunk = len(header), os.path.getsize(LOG_FILE), 4 << 20
+            while pos > start:                 # walk back from the end to the window start
+                pos = max(start, pos - chunk)
+                f.seek(pos)
+                if pos > start:
+                    f.readline()
+                line = f.readline().decode(errors="replace")
+                if line and _ts(line.split(",", 1)[0]) < since:
+                    break
+            f.seek(pos)
+            if pos > start:
+                f.readline()
+            text = io.TextIOWrapper(f, encoding="utf-8", errors="replace", newline="")
+            cols = header.decode().strip().split(",")
+            acc_s, acc_e = {}, {}
+            for row in csv.DictReader(text, fieldnames=cols):
+                try:
+                    t = _ts(row["utc"])
+                except (TypeError, ValueError, KeyError):
+                    continue
+                if t < since:
+                    continue
+                m = int(t // 60) * 60 + 30
+                rn, tc, rh = _num(row.get("raw_norm")), _num(row.get("temp_c")), _num(row.get("rh"))
+                if rn is not None:
+                    a = acc_s.setdefault(m, [0.0, 0]); a[0] += rn; a[1] += 1
+                if tc is not None and rh is not None:
+                    a = acc_e.setdefault(m, [0.0, 0.0, 0]); a[0] += tc; a[1] += rh; a[2] += 1
+    except (OSError, ValueError, KeyError):
+        traceback.print_exc()
+        return
+    merge_history({t: a[0] / a[1] for t, a in acc_s.items()},
+                  {t: (a[0] / a[2], a[1] / a[2]) for t, a in acc_e.items()})
 
 def housekeeping():
     """Close out minutes when readings pause (e.g. daylight), apply retention hourly."""
@@ -392,8 +468,10 @@ def view_history(hours):
     if acc.get("m") is not None and acc["n"]:
         rows.append((acc["m"] * 60 + 30, acc["rn"] / acc["n"]))   # the minute in progress
     pts = [{"t": round(t), "mpsas": r(to_mpsas(rn), 3)} for t, rn in rows if t >= since]
-    envp = [{"t": round(t), "temp_c": round(tc, 2), "rh": round(h, 1)}
-            for t, tc, h in env_hist if t >= since]
+    erows = list(env_hist)
+    if acc.get("m") is not None and acc["ne"]:
+        erows.append((acc["m"] * 60 + 30, acc["tc"] / acc["ne"], acc["rh"] / acc["ne"]))
+    envp = [{"t": round(t), "temp_c": round(tc, 2), "rh": round(h, 1)} for t, tc, h in erows if t >= since]
     return {"hours": hours, "sqm": pts, "environment": envp}
 
 
@@ -694,7 +772,7 @@ def alpaca_values():
     out["gps_view"] = gps.view()
     return {k: v for k, v in out.items()}
 
-seed_chart()
+seed_history()
 threading.Thread(target=housekeeping, daemon=True).start()
 Bridge.provide("nmea", gps.feed)
 Bridge.provide("tsl_frame", on_tsl_frame)
