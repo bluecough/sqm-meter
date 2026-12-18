@@ -62,7 +62,7 @@ Measure your boards first and adjust: `USBC_YC`, `TSL_BW` / `TSL_BH` / `TSL_CHIP
 
 ## Hardware
 
-- M3 self-tapping screws: 4× lid (into the inside corner lugs), 4× UNO Q, 4× Modulino, 2× panel roof
+- M3 self-tapping screws: 4× lid, button head, 10–14 mm (into the inside corner lugs), 4× UNO Q, 4× Modulino, 2× panel roof
 - 25 mm round glass or IR-cut filter, 0.5 mm (window)
 - SMA female bulkhead → right-angle SMA male pigtail, RG316, 10–15 cm
 - Qwiic cable (Modulino), Dupont F-F jumpers (TSL2591, GPS)
@@ -83,7 +83,9 @@ The FOV tube has a quarter-turn bayonet: no screws.
 5. To remove it, twist anticlockwise and lift.
 
 The lid sits on a tongue along the top of the base walls and is held by 4 screws into the
-inside corner lugs.
+inside corner lugs. The holes are counterbored (6.2 mm wide, 2.2 mm deep) so M3 button-head
+(ISO 7380) or low pan-head screws sit below the lid top and the GPS antenna sits flat. Use
+M3 × 10–14 mm; socket-head cap screws are too tall to sit flush.
 
 ## Wiring (all 3.3 V logic)
 

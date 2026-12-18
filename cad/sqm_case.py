@@ -68,6 +68,11 @@ LUG_IN = 3.2              # lug centre from each inner wall
 LUG_DEPTH = 13.0          # full-round lug height below the rim (pilot hole lives here)
 
 # Lid
+# Lid screws sit in counterbores so the heads are below the lid top and the GPS antenna's
+# base sits flat (it overlaps the +X/-Y screw). Fits M3 button heads (ISO 7380: 5.7 x 1.65)
+# and low pan heads up to ~2.1 mm. The head bears on the full lug below; only the clearance
+# ring at the wall side grazes the air gap above the tongue.
+LID_CB_D, LID_CB_DEPTH = 6.2, 2.2
 LID_T  = 4.0            # lid prints right side up (no lip); located by a tongue on the base
 TONGUE_W, TONGUE_H = 1.2, 2.0   # tongue on the inner edge of the base wall tops
 GROOVE_CLR = 0.25               # lid groove clearance around the tongue
@@ -388,6 +393,7 @@ def make_lid():
     """Modelled in assembly position (bottom face at z = IH). Prints right side up."""
     lid = rbox(-W, -W, IH, IX + W, IY + W, LID_TOP, CORNER_R)
     cut = [cyl(x, y, IH - 1, LID_TOP + 1, 1.7) for x, y in LUGS]
+    cut += [cyl(x, y, LID_TOP - LID_CB_DEPTH, LID_TOP + 1, LID_CB_D / 2) for x, y in LUGS]
     # groove for the base's tongue
     g0, g1 = -TONGUE_W - GROOVE_CLR, GROOVE_CLR
     cut.append(rbox(g0, g0, IH - 1, IX - g0, IY - g0, IH + TONGUE_H + 0.3, (CORNER_R - W) - g0)
