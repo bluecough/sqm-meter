@@ -36,7 +36,14 @@ stl/                     print files, rebuilt by GitHub Actions from cad/sqm_cas
 | `tube_gasket_TPU.stl` | TPU (AMS) | Flat, bead up, 0.1 mm layers, 100 % infill |
 | `window_ring.stl` | Black ASA or PETG | As exported (notches on the bed), 0.12–0.16 mm layers |
 
-The window ring screws into the bottom 6.5 mm of the hood (about 2½ turns); above that it drops in freely. Thread clearance is set for PETG (`THREAD_CLR = 0.5` in `cad/sqm_case.py`; PLA can use 0.35). A light smear of silicone grease or dry PTFE spray on the threads stops PETG binding on itself. Screw it in, don't push it.
+The window ring uses a coarse 4 mm, 45° thread in the bottom 7.7 mm of the hood. A smooth pilot on
+the ring centres it in the thread crests, and a close guide bore above the thread keeps it square.
+**Always start it with the key** (`window_ring_key.stl`): sit the ring on the key's spigot with
+the tabs in its notches, slide the key's sleeve over the outside of the tube, and turn clockwise.
+The sleeve holds the ring within about 1° of square, so it can't cross-thread. It drops to the
+thread, then about one turn seats it on the glass; stop when the key's knob is about 2 mm above
+the rim and firm. Clearances are set for PETG (`THREAD_CLR`, `PILOT_CLR`, `GUIDE_CLR` in
+`cad/sqm_case.py`). A light smear of silicone grease or dry PTFE spray helps PETG threads.
 | `window_gasket_TPU.stl` | TPU (AMS) | Flat, bead up, 0.1 mm layers, 100 % infill |
 | `window_ring_key.stl` | Any | Tool for turning the window ring |
 

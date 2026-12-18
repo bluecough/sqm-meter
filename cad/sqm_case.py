@@ -102,11 +102,16 @@ GASKET_T   = GASKET_BASE + GASKET_BEAD   # uncompressed stack height
 GASKET_ID  = 17.0     # > field-stop opening (15.9 mm)
 HOOD_RO    = 17.5     # hood outer radius (thicker for the internal thread)
 HOOD_BORE_R = WINDOW_D / 2 + 0.8   # hood bore = thread minor radius
-THREAD_P   = 2.0      # thread pitch (right-hand)
-THREAD_H   = 1.0      # thread depth (radial)
-THREAD_CLR = 0.5      # radial clearance, ring vs hood (PETG grips itself: 0.5; PLA can go 0.35)
-THREAD_LEN = 6.5      # threaded length at the bottom of the hood; above it a plain bore lets the ring drop in
-RING_H     = 5.0      # retaining ring height
+# Window thread: coarse 45-degree thread (prints cleanly, hard to cross-thread),
+# a smooth pilot on the ring that centres it inside the hood's thread crests
+# before the threads meet, and a close guide bore above the threaded zone.
+THREAD_P   = 4.0      # thread pitch (right-hand); coarse so a tilted start can't jump a thread
+THREAD_H   = 1.2      # thread depth (radial); flanks are 45 degrees
+THREAD_CLR = 0.4      # radial clearance, ring vs hood (PETG)
+RING_H     = 7.0      # retaining ring height (pilot + thread)
+RING_PILOT = 2.5      # smooth pilot band at the bottom of the ring
+PILOT_CLR  = 0.15     # pilot to hood thread crest, radial
+GUIDE_CLR  = 0.2      # ring thread OD to the guide bore above the threads, radial
 RING_ID    = 20.5     # clears the beam (needs > ~19 mm at that height)
 PAD_H      = 1.4      # pad length below the ring body
 PAD_R0, PAD_R1 = 10.6, 12.3
@@ -166,13 +171,15 @@ def thread(r_minor, r_major, pitch, height, n=72):
     made by twisting a cross-section whose radius follows the thread profile."""
     def prof(u):
         u %= 1.0
-        if u < 0.1 or u >= 0.9:
+        f = min(0.45, (r_major - r_minor) / pitch)   # flank share of the pitch: 45 degrees
+        a = (1.0 - 2 * f) / 4                        # half of each flat
+        if u < a or u >= 1 - a:
             return 0.0
-        if u < 0.45:
-            return (u - 0.1) / 0.35
-        if u < 0.55:
+        if u < a + f:
+            return (u - a) / f
+        if u < 1 - a - f:
             return 1.0
-        return (0.9 - u) / 0.35
+        return (1 - a - u) / f
     pts = []
     for i in range(n):
         a = 2 * math.pi * i / n
@@ -446,10 +453,15 @@ def make_tube():
     # internal thread only where the ring sits (bottom THREAD_LEN of the hood);
     # above it a plain bore just under the thread root, so the ring drops
     # straight in and only turns the last ~2.5 turns to the glass
-    cut.append(thread(HOOD_BORE_R, HOOD_BORE_R + THREAD_H, THREAD_P, THREAD_LEN).translate([0, 0, z_win]))
-    r_clear = HOOD_BORE_R + THREAD_H + 0.02
-    cut.append(cyl(0, 0, z_win + THREAD_LEN - 0.01, z_top + 1, r_clear))
-    cut.append(cyl(0, 0, z_top - 0.8, z_top + 0.01, r_clear, r_clear + 0.8))   # rim chamfer
+    t_len = thread_len()
+    z_tt = z_win + t_len
+    cut.append(thread(HOOD_BORE_R, HOOD_BORE_R + THREAD_H, THREAD_P, t_len).translate([0, 0, z_win]))
+    g = guide_r()
+    root = HOOD_BORE_R + THREAD_H
+    cut.append(cyl(0, 0, z_tt - 0.01, z_top + 1, g))                                  # guide bore
+    cut.append(cyl(0, 0, z_tt - 0.01, z_tt + (root - g) + 0.02, root + 0.02, g))      # thread-root cap, 45 deg
+    cut.append(cyl(0, 0, z_tt - (g - HOOD_BORE_R), z_tt + 0.01, HOOD_BORE_R, g))      # funnel lead-in on the crests
+    cut.append(cyl(0, 0, z_top - 0.8, z_top + 0.01, g, g + 0.8))                      # rim chamfer
     # drain slots: the hood above the window would otherwise hold rain.
     # Bottom sits at the gasket top so water on the glass runs out.
     for a in (45, 135, 225, 315):
@@ -478,15 +490,38 @@ def ring_seat_z():
     _, _, zf = tube_geometry()
     return zf + GASKET_T + GLASS_T + PAD_H
 
+def ring_major_r():
+    return HOOD_BORE_R + THREAD_H - THREAD_CLR
+
+def guide_r():
+    """Guide bore radius above the hood thread."""
+    return ring_major_r() + GUIDE_CLR
+
+def thread_len():
+    """Hood thread runs from the window step to the top of the seated ring."""
+    _, _, zf = tube_geometry()
+    return ring_seat_z() + RING_H - (zf + WINDOW_T)
+
+def ring_rot(z_bottom):
+    """Rotation (deg) that puts the ring's thread in phase with the hood's at height z_bottom."""
+    _, _, zf = tube_geometry()
+    return 360.0 * (z_bottom + RING_PILOT - (zf + WINDOW_T)) / THREAD_P
+
 def make_retainer():
-    """Screw-in retaining ring, local coords: body bottom at z=0, pads below."""
-    r_maj = HOOD_BORE_R + THREAD_H - THREAD_CLR
+    """Screw-in retaining ring, local coords: body bottom at z=0, pads below.
+    Bottom RING_PILOT is a smooth pilot that rides inside the hood's thread crests."""
+    r_maj = ring_major_r()
     r_min = HOOD_BORE_R - THREAD_CLR
-    body = thread(r_min, r_maj, THREAD_P, RING_H)
+    th_h = RING_H - RING_PILOT
+    body = thread(r_min, r_maj, THREAD_P, th_h).translate([0, 0, RING_PILOT])
     ch = 1.0                                   # chamfer thread ends (also absorbs elephant's foot)
-    env = (cyl(0, 0, 0, ch, r_min + 0.1, r_maj + 0.05) + cyl(0, 0, ch, RING_H - ch, r_maj + 0.05)
+    zb = RING_PILOT
+    env = (cyl(0, 0, zb, zb + ch, r_min + 0.1, r_maj + 0.05) + cyl(0, 0, zb + ch, RING_H - ch, r_maj + 0.05)
            + cyl(0, 0, RING_H - ch, RING_H, r_maj + 0.05, r_min + 0.1))
-    ring = (body ^ env) - cyl(0, 0, -1, RING_H + 1, RING_ID / 2)
+    pilot = cyl(0, 0, 0, RING_PILOT + 0.01, HOOD_BORE_R - PILOT_CLR)
+    pilot = pilot ^ (cyl(0, 0, 0, 0.6, HOOD_BORE_R - PILOT_CLR - 0.6, HOOD_BORE_R - PILOT_CLR)
+                     + cyl(0, 0, 0.6, RING_PILOT + 0.02, HOOD_BORE_R - PILOT_CLR))   # chamfered nose
+    ring = ((body ^ env) + pilot) - cyl(0, 0, -1, RING_H + 1, RING_ID / 2)
     # two notches on top for the key
     for a in (0, 180):
         ring = ring - box(RING_ID / 2 - 0.5, -1.5, RING_H - 1.5, r_min - 0.6, 1.5, RING_H + 1).rotate([0, 0, a])
@@ -506,17 +541,29 @@ def make_gasket():
     return base + bead
 
 def make_key():
-    """Key for the retaining ring, printed knob-down. Tabs engage the ring notches."""
-    knob_h, shaft_l = 8.0, 26.0
-    r_shaft = HOOD_BORE_R - 0.9
-    knob = cyl(0, 0, 0, knob_h, 18.0)
+    """Key for the retaining ring, printed knob-down. An inner shaft fills the guide
+    bore and an outer sleeve slides over the hood, so the ring is held square while
+    it starts; the tabs engage the ring's notches."""
+    _, _, zf = tube_geometry()
+    z_top = zf + WINDOW_T + DEW_SHIELD
+    reach = z_top - (ring_seat_z() + RING_H)        # rim to seated ring top
+    knob_h = 6.0
+    r_shaft = guide_r() - 0.3
+    sleeve_in = HOOD_RO + 0.2
+    zc = zf - 3.0                                   # bottom of the thick hood section
+    sleeve_l = min(20.0, (z_top + 2.0) - zc - 0.3)  # as long as possible without reaching the taper
+    knob = cyl(0, 0, 0, knob_h, sleeve_in + 2.4)
     for a in range(0, 360, 30):                # grip flutes
-        knob = knob - cyl(19.0 * math.cos(math.radians(a)), 19.0 * math.sin(math.radians(a)), -1, knob_h + 1, 2.2)
-    shaft = cyl(0, 0, knob_h - 0.01, knob_h + shaft_l, r_shaft)
-    key = (knob + shaft) - cyl(0, 0, -1, knob_h + shaft_l + 1, 9.0)
-    zt = knob_h + shaft_l
+        knob = knob - cyl((sleeve_in + 3.4) * math.cos(math.radians(a)), (sleeve_in + 3.4) * math.sin(math.radians(a)), -1, knob_h + 1, 2.0)
+    shaft = cyl(0, 0, knob_h - 0.01, knob_h + reach + 2.0, r_shaft)     # +2: reaches a ring still 2 mm high
+    sleeve = cyl(0, 0, knob_h - 0.01, knob_h + sleeve_l, sleeve_in + 2.4) - cyl(0, 0, knob_h - 1, knob_h + sleeve_l + 1, sleeve_in)
+    key = (knob + shaft + sleeve) - cyl(0, 0, -1, knob_h + reach + 5, 9.0)
+    zt = knob_h + reach + 2.0
+    r_notch_out = HOOD_BORE_R - THREAD_CLR - 0.6
     for a in (0, 180):
-        key = key + box(RING_ID / 2 - 0.2, -1.2, zt - 0.01, r_shaft - 0.2, 1.2, zt + 1.3).rotate([0, 0, a])
+        key = key + box(RING_ID / 2 - 0.2, -1.2, zt - 0.01, r_notch_out - 0.3, 1.2, zt + 1.3).rotate([0, 0, a])
+    # spigot that fits the ring's bore, so ring and key turn as one square unit
+    key = key + (cyl(0, 0, zt - 0.01, zt + 2.5, RING_ID / 2 - 0.2) - cyl(0, 0, zt - 1, zt + 3, RING_ID / 2 - 1.8))
     return key
 
 
