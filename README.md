@@ -62,6 +62,16 @@ Measure your boards first and adjust: `USBC_YC`, `TSL_BW` / `TSL_BH` / `TSL_CHIP
 
 ## Hardware
 
+| Part | Notes | Buy |
+|---|---|---|
+| Arduino UNO Q 4 GB (ABX00173) | runs the sketch and the Linux app | |
+| TSL2591 light sensor breakout | sky brightness, behind the 20° FOV tube | [Amazon](https://www.amazon.com/dp/B0C1C55P57) |
+| Arduino Modulino Thermo | temperature and humidity, in the vented pod | |
+| NEO-7M GPS module | position and time, on Serial1 (D0/D1) | [Amazon](https://www.amazon.com/dp/B0GYPF89XL) |
+| Helix GNSS antenna, SMA | sits on the lid over the bulkhead | [Amazon](https://www.amazon.com/dp/B0FPKPBW7G) |
+
+Also:
+
 - M3 self-tapping screws: 4× lid, button head, 10–14 mm (into the inside corner lugs), 4× UNO Q, 4× Modulino, 2× panel roof
 - 25 mm round glass or IR-cut filter, 0.5 mm (window)
 - SMA female bulkhead → right-angle SMA male pigtail, RG316, 10–15 cm
