@@ -1,0 +1,14 @@
+[Unit]
+Description=SQM meter Apple Home (HomeKit) bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/opt/sqm-homekit/bin/python /opt/sqm-homekit/sqm-homekit.py
+DynamicUser=yes
+StateDirectory=sqm-homekit
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

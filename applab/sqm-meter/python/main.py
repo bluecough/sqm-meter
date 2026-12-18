@@ -25,6 +25,8 @@ calibration (zero point, offset, dark), keeps history, logs CSV, and serves:
   POST /api/logs/delete           {"names": ["sqm_2026-12-01.csv", ...]}
   POST /api/logs/delete_older     {"date": "2026-12-01", "dry_run": true}  files older than the date
   POST /api/logs/retention        {"days": 365}   0 = keep forever
+  GET  /api/say?what=all          one spoken sentence or three, for Siri Shortcuts:
+                                  what = all | sky | weather | gps | time, units = us | metric
   GET  /api/time                  clock status: GPS / NTP offsets, correction in use
   POST /api/time/ntp              {"server": "pool.ntp.org"}  set server ('' = off) and check now
   GET  /api/location              location in use (GPS fix, ZIP / manual, or last GPS)
@@ -526,6 +528,75 @@ def view_env():
             "dew_margin_c": r(t - td, 2) if td is not None else None,
             "dew_risk": (t - td) < 2.5 if td is not None else None}
 
+# ---------------------------------------------------------------- spoken summaries (Siri / Shortcuts)
+def _deg(v, pos, neg):
+    return f"{abs(v):.2f} degrees {pos if v >= 0 else neg}"
+
+def say_sky():
+    t, q = view_tsl(), view_sqm()
+    if t.get("available") and t.get("saturated"):
+        return "It's too bright to measure the sky right now. The light sensor is saturated, so it's probably daytime."
+    if not q.get("available") or q.get("stale"):
+        return "The sky sensor has no recent reading."
+    if q["mpsas"] is None:
+        return "The sky is darker than the sensor's dark floor, so there's no reliable reading."
+    out = (f"The sky is {q['mpsas']:.2f} magnitudes per square arcsecond, about Bortle {q['bortle']}. "
+           f"You should see stars down to about magnitude {q['nelm']:.1f}.")
+    old = [rn for t0, rn in chart_hist if wallclock() - 2100 < t0 < wallclock() - 1500]
+    if old:
+        d = q["mpsas"] - to_mpsas(statistics.median(old))
+        if abs(d) >= 0.1:
+            out += f" That's {abs(d):.1f} {'darker' if d > 0 else 'brighter'} than half an hour ago."
+    if not q.get("calibrated"):
+        out += " The meter isn't calibrated yet."
+    return out
+
+def say_weather(metric=False):
+    e = view_env()
+    if not e.get("available") or not e.get("ok") or e.get("stale"):
+        return "The temperature sensor has no recent reading."
+    t, td = (e["temp_c"], e["dewpoint_c"]) if metric else (e["temp_f"], e["dewpoint_f"])
+    unit = lambda v: ("degree" if round(v) in (1, -1) else "degrees") + (" Celsius" if metric else "")
+    out = f"It's {t:.0f} {unit(t)} with {e['rh']:.0f} percent humidity."
+    if td is not None:
+        out += f" The dew point is {td:.0f} {unit(td)}."
+        if e["dew_risk"]:
+            m = e["dew_margin_c"] if metric else e["dew_margin_c"] * 9 / 5
+            out += f" Dew is likely: the temperature is only {m:.1f} degrees above the dew point."
+    return out
+
+def say_gps(metric=False):
+    g = gps.view()
+    if g.get("fix") and g.get("latitude") is not None:
+        alt = g.get("altitude_m")
+        alt_s = "" if alt is None else (f", altitude {alt:.0f} meters" if metric else f", altitude {alt * 3.28084:.0f} feet")
+        return (f"GPS has a {g.get('fix_type', '')} fix with {g.get('satellites_used') or 0} satellites, at "
+                f"{_deg(g['latitude'], 'north', 'south')}, {_deg(g['longitude'], 'east', 'west')}{alt_s}.")
+    out = "GPS has no fix"
+    if g.get("satellites_in_view"):
+        out += f"; {g['satellites_in_view']} satellites are in view"
+    out += "."
+    s = current_site()
+    if s and s[2] == "zip":
+        out += f" Using ZIP code {settings['manual']['zip']} for the location."
+    elif s and s[2] in ("manual", "last_gps"):
+        out += " Using the " + ("entered coordinates" if s[2] == "manual" else "last GPS position") + " for the location."
+    return out
+
+def say_time():
+    c = CLOCK.status()
+    if c["source"] == "system":
+        return "The clock hasn't been checked yet: there's no GPS time and no network time."
+    if c["corrected"]:
+        return f"The board's clock was off by {abs(c['applied_offset_s']):.0f} seconds, so times are corrected from {c['source']}."
+    return f"The clock is correct, checked against {c['source']}."
+
+def say(what, metric=False):
+    parts = {"sky": say_sky, "weather": lambda: say_weather(metric), "gps": lambda: say_gps(metric), "time": say_time}
+    if what in parts:
+        return parts[what]()
+    return " ".join(f() for f in (say_sky, lambda: say_weather(metric), lambda: say_gps(metric)))
+
 def view_history(hours):
     since = wallclock() - hours * 3600
     rows = list(chart_hist)
@@ -796,6 +867,13 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/":
             with open(INDEX, "rb") as f:
                 return self._send(200, "text/html; charset=utf-8", f.read())
+        if p == "/api/say":
+            qs = parse_qs(u.query)
+            what = qs.get("what", ["all"])[0].lower()
+            metric = qs.get("units", ["us"])[0].lower().startswith("m")
+            with lock:
+                text = say(what, metric)
+            return self._send(200, "text/plain; charset=utf-8", text + "\n")
         if p == "/api/time":
             return self._json(CLOCK.status())
         if p == "/api/location":

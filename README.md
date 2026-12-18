@@ -206,6 +206,60 @@ also returns the position as JSON for scripts.
 **Alternatives**: com0com with com2tcp/hub4com (open source) can do the same bridging, and
 GPSGate can split one GPS across several virtual ports.
 
+## Apple Home and Siri
+
+### Apple Home (HomeKit)
+
+A small bridge on the board shows the meter in the Home app as **SQM Meter** with five
+sensors, so Siri answers "What's the outside temperature?" and Home can notify you about dew:
+
+| Accessory | HomeKit type | Value |
+|---|---|---|
+| Outside Temperature | temperature sensor | °C (Home shows your units) |
+| Outside Humidity | humidity sensor | % |
+| Sky Quality | light sensor | sky brightness in mag/arcsec² (Home labels it "lux"; HomeKit has no sky-quality type) |
+| Sky Light | light sensor | real illuminance from the TSL2591, lux |
+| Dew Risk | leak sensor | "leak detected" when the temperature is within 2.5 °C of the dew point |
+
+It runs on the board's Linux side, outside the App Lab container (HomeKit finds accessories by
+Bonjour multicast, which Docker doesn't pass through), and reads the app's own API. Install once:
+
+```bash
+scp board/sqm-homekit.py board/sqm-homekit.service arduino@<board-ip>:/tmp/
+ssh -t arduino@<board-ip> 'sudo apt-get install -y python3-venv && \
+  sudo python3 -m venv /opt/sqm-homekit && sudo /opt/sqm-homekit/bin/pip install "HAP-python[QRCode]" && \
+  sudo install -m 755 /tmp/sqm-homekit.py /opt/sqm-homekit/ && \
+  sudo install -m 644 /tmp/sqm-homekit.service /etc/systemd/system/ && \
+  sudo systemctl daemon-reload && sudo systemctl enable --now sqm-homekit'
+ssh -t arduino@<board-ip> 'sudo cat /var/lib/sqm-homekit/setup-code.txt'
+```
+
+Then on the iPhone: Home app → **+** → **Add Accessory** → **More options…** → **SQM Meter** →
+**Add Anyway** (it isn't Apple-certified) → enter the 8-digit setup code. A home hub (HomePod
+or Apple TV) is needed for remote access, automations and notifications. Status:
+`systemctl status sqm-homekit`; to pair again from scratch:
+`sudo systemctl stop sqm-homekit && sudo rm /var/lib/sqm-homekit/accessory.state && sudo systemctl start sqm-homekit`.
+
+While the sky is too bright to measure, Sky Quality shows a fault instead of a number.
+
+### Siri Shortcuts (spoken SQM, GPS and weather)
+
+`/api/say` returns a ready-to-speak sentence, which covers what HomeKit can't (GPS, exact sky
+quality, Bortle class):
+
+| URL | Example |
+|---|---|
+| `http://<board-ip>:5001/api/say?what=sky` | "The sky is 21.35 magnitudes per square arcsecond, about Bortle 3…" |
+| `…/api/say?what=weather` | "It's 38 degrees with 88 percent humidity. The dew point is 34 degrees…" |
+| `…/api/say?what=gps` | "GPS has a 3D fix with 9 satellites, at 40.75 degrees north…" |
+| `…/api/say?what=time` | "The clock is correct, checked against GPS." |
+| `…/api/say` | all of sky, weather and GPS |
+
+Add `&units=metric` for °C and metres. In the **Shortcuts** app: **+** → add **Get Contents of
+URL** with one of the URLs → add **Speak Text** with *Contents of URL* → name the shortcut
+(e.g. "Sky report"). Then "Hey Siri, sky report". It needs the phone on your home Wi-Fi (or a
+VPN to it).
+
 ## Log files
 
 The app writes one CSV per night to `~/ArduinoApps/sqm-meter/python/logs/` on the board, named
