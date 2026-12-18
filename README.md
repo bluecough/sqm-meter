@@ -36,18 +36,8 @@ stl/                     print files, rebuilt by GitHub Actions from cad/sqm_cas
 | `thermo_panel.stl` | ASA or PETG | As exported (outer face down) |
 | `fov_tube.stl` | Black ASA or PETG | Upright, flange down, supports off, 0.12–0.16 mm layers |
 | `tube_gasket_TPU.stl` | TPU (AMS) | Flat, bead up, 0.1 mm layers, 100 % infill |
-| `window_ring.stl` | Black ASA or PETG | As exported (notches on the bed), 0.12–0.16 mm layers |
-
-The window ring uses a coarse 4 mm, 45° thread in the bottom 7.7 mm of the hood. A smooth pilot on
-the ring centres it in the thread crests, and a close guide bore above the thread keeps it square.
-**Always start it with the key** (`window_ring_key.stl`): sit the ring on the key's spigot with
-the tabs in its notches, slide the key's sleeve over the outside of the tube, and turn clockwise.
-The sleeve holds the ring within about 1° of square, so it can't cross-thread. It drops to the
-thread, then about one turn seats it on the glass; stop when the key's knob is about 2 mm above
-the rim and firm. Clearances are set for PETG (`THREAD_CLR`, `PILOT_CLR`, `GUIDE_CLR` in
-`cad/sqm_case.py`). A light smear of silicone grease or dry PTFE spray helps PETG threads.
+| `window_cap.stl` | Black ASA or PETG | As exported (upside down, dew-shield rim on the bed), no supports, 0.12–0.16 mm layers |
 | `window_gasket_TPU.stl` | TPU (AMS) | Flat, bead up, 0.1 mm layers, 100 % infill |
-| `window_ring_key.stl` | Any | Tool for turning the window ring |
 
 The STLs are generated, not hand-edited. To change a dimension, edit the parameters at the
 top of `cad/sqm_case.py` and push; the **Build STLs** workflow regenerates `stl/` (also
@@ -59,7 +49,7 @@ python3 cad/sqm_case.py        # writes the STLs next to the script
 ```
 
 Measure your boards first and adjust: `USBC_YC`, `TSL_BW` / `TSL_BH` / `TSL_CHIP_DX` /
-`TSL_CHIP_DY`, `GPS_L` / `GPS_W` / `GPS_SO_H`, `GLASS_T`, `THREAD_CLR`, `GASKET_BEAD`.
+`TSL_CHIP_DY`, `GPS_L` / `GPS_W` / `GPS_SO_H`, `GLASS_T`, `WB_CLR` / `WB_RAMP` (window cap fit), `GASKET_BEAD`.
 
 ## Hardware
 
@@ -92,6 +82,16 @@ The FOV tube has a quarter-turn bayonet: no screws.
    firm over the last part of the twist as the gasket squeezes. That pressure is the light
    seal and stops it working loose.
 5. To remove it, twist anticlockwise and lift.
+
+**Window.** The glass sits on the TPU window gasket (bead up) in the shallow pocket at the top
+of the tube, and the window cap, which is also the dew shield, clamps it with a bayonet like the
+tube's: three lugs inside the cap drop through the three gaps in the collar round the tube top,
+then twist the cap **clockwise about 45°** until it stops. The collar's underside ramps down,
+pulling the cap's 8 pads onto the glass and squashing the gasket bead about 0.35 mm, so it
+gets firm over the last part of the twist. If the cap won't drop, turn it until it falls about
+5 mm into place. Hold the tube while you turn the cap (easiest with the tube off the lid).
+Water on the glass runs out between the pads and through the 4 windows in the cap's side.
+Turn anticlockwise to take it off and clean the glass.
 
 The lid sits on a tongue along the top of the base walls and is held by 4 screws into the
 inside corner lugs. The holes are counterbored (6.2 mm wide, 2.2 mm deep) so M3 button-head

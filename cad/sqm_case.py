@@ -96,31 +96,35 @@ WINDOW_D, WINDOW_T = 25.4, 2.2   # 25 mm IR-cut filter / glass window seat
 DEW_SHIELD = 15.0     # straight hood above the window
 DRAIN_W   = 2.5       # width of the 4 drain slots at window level
 
-# Window retention: TPU gasket under the glass, screw-in retaining ring on top
-# (presses on 8 pads so water can still reach the drain slots).
+# Window: the glass sits on a TPU gasket in a shallow pocket at the top of the tube and is
+# clamped by a bayonet cap that is also the dew shield. 3 lugs inside the cap drop through gaps
+# in a collar round the tube top; a 45-degree clockwise twist carries them under the collar,
+# whose ramped underside pulls the cap down so its pads squash the gasket bead under the glass.
 GLASS_T    = 0.5      # your glass thickness
-# Gasket: thin base + raised bead under the ring's pads. A bead compresses
+# Gasket: thin base + raised bead under the cap's pads. A bead compresses
 # even in hard AMS-compatible TPU (~68D), where a flat washer barely gives.
 GASKET_BASE = 0.4     # flat base thickness
-GASKET_BEAD = 0.6     # bead height above the base (expect ~0.2-0.3 squash)
+GASKET_BEAD = 0.6     # bead height above the base
 GASKET_T   = GASKET_BASE + GASKET_BEAD   # uncompressed stack height
 GASKET_ID  = 17.0     # > field-stop opening (15.9 mm)
-HOOD_RO    = 17.5     # hood outer radius (thicker for the internal thread)
-HOOD_BORE_R = WINDOW_D / 2 + 0.8   # hood bore = thread minor radius
-# Window thread: coarse 45-degree thread (prints cleanly, hard to cross-thread),
-# a smooth pilot on the ring that centres it inside the hood's thread crests
-# before the threads meet, and a close guide bore above the threaded zone.
-THREAD_P   = 4.0      # thread pitch (right-hand); coarse so a tilted start can't jump a thread
-THREAD_H   = 1.2      # thread depth (radial); flanks are 45 degrees
-THREAD_CLR = 0.4      # radial clearance, ring vs hood (PETG)
-RING_H     = 7.0      # retaining ring height (pilot + thread)
-RING_PILOT = 2.5      # smooth pilot band at the bottom of the ring
-PILOT_CLR  = 0.15     # pilot to hood thread crest, radial
-GUIDE_CLR  = 0.2      # ring thread OD to the guide bore above the threads, radial
-RING_ID    = 20.5     # clears the beam (needs > ~19 mm at that height)
-PAD_H      = 1.4      # pad length below the ring body
+RIM_H      = 1.0      # pocket depth above the field stop; the glass top stays above the rim
+PAD_H      = 1.2      # pads under the cap plate (the gaps between them drain the glass)
 PAD_R0, PAD_R1 = 10.6, 12.3
 N_PADS     = 8
+CAP_PLATE_T = 2.0
+CAP_BORE_R = 10.25    # plate opening, clears the 20-degree beam
+DEW_R, DEW_WALL = 13.0, 2.0
+CAP_WALL   = 2.2
+CAP_DRAIN_W = 3.0
+WB_N, WB_LUG_W, WB_GAP_W = 3, 30.0, 36.0     # lugs, lug width / collar gap width (deg)
+WB_TWIST, WB_RAMP_DEG = 45.0, 22.0           # clockwise twist to lock; ramp length (deg)
+WB_RAMP, WB_CLR = 0.6, 0.25                  # ramp drop; lug-to-collar clearance before it
+WB_SQUASH = WB_RAMP - WB_CLR                 # gasket bead squash when locked
+WB_COLLAR_R = TUBE_RO + 2.0                  # collar outer radius (lugs engage 1.7 mm)
+WB_LUG_IN = TUBE_RO + 0.3                    # lug tip radius
+WB_SLEEVE_R = WB_COLLAR_R + 0.3              # cap sleeve inner radius
+WB_COLLAR_MIN = 1.2                          # collar thickness at its thinnest
+WB_LUG_TIP = 1.5                             # lug height at its tip
 FLANGE_R, FLANGE_T = 22.0, 4.5
 
 # Quarter-turn bayonet: 3 tabs on the flange drop through gaps in a collar on the
@@ -430,12 +434,8 @@ def tube_geometry():
 def make_tube():
     """Local coords: tube axis at x=y=0, flange underside (sits on lid) at z=0."""
     r_top, z0, zf = tube_geometry()
-    z_win = zf + WINDOW_T
-    z_top = z_win + DEW_SHIELD
-    body = cyl(0, 0, 0, FLANGE_T, FLANGE_R) + cyl(0, 0, 0, z_top, TUBE_RO)
-    # thicker hood for the internal thread, with a 45-degree transition
-    zc = zf - 3.0
-    body = body + cyl(0, 0, zc - (HOOD_RO - TUBE_RO), zc, TUBE_RO, HOOD_RO) + cyl(0, 0, zc, z_top, HOOD_RO)
+    w = win_geometry()
+    body = cyl(0, 0, 0, FLANGE_T, FLANGE_R) + cyl(0, 0, 0, w["z_rim"], TUBE_RO) + window_collar()
 
     # bayonet tabs on the flange edge, 45-degree top faces
     tab_ring = (cyl(0, 0, 0, BAY_C, FLANGE_R + BAY_TAB_OUT) ^ cyl(0, 0, 0, BAY_C, FLANGE_R + BAY_C, FLANGE_R)) \
@@ -452,27 +452,7 @@ def make_tube():
     cut.append(cyl(0, 0, -0.01, TSL_RELIEF, r_rel, r_rel - TSL_RELIEF))
     cut.append(cyl(0, 0, 0, z0 + 0.01, R_SENSOR))
     cut.append(cyl(0, 0, z0, zf, TUBE_BORE))
-    cut.append(cyl(0, 0, zf, z_win + 0.01, WINDOW_D / 2))
-    cut.append(cyl(0, 0, z_win, z_top + 1, HOOD_BORE_R))
-    # internal thread for the retaining ring, full height of the hood,
-    # with a lead-in chamfer at the rim
-    # internal thread only where the ring sits (bottom THREAD_LEN of the hood);
-    # above it a plain bore just under the thread root, so the ring drops
-    # straight in and only turns the last ~2.5 turns to the glass
-    t_len = thread_len()
-    z_tt = z_win + t_len
-    cut.append(thread(HOOD_BORE_R, HOOD_BORE_R + THREAD_H, THREAD_P, t_len).translate([0, 0, z_win]))
-    g = guide_r()
-    root = HOOD_BORE_R + THREAD_H
-    cut.append(cyl(0, 0, z_tt - 0.01, z_top + 1, g))                                  # guide bore
-    cut.append(cyl(0, 0, z_tt - 0.01, z_tt + (root - g) + 0.02, root + 0.02, g))      # thread-root cap, 45 deg
-    cut.append(cyl(0, 0, z_tt - (g - HOOD_BORE_R), z_tt + 0.01, HOOD_BORE_R, g))      # funnel lead-in on the crests
-    cut.append(cyl(0, 0, z_top - 0.8, z_top + 0.01, g, g + 0.8))                      # rim chamfer
-    # drain slots: the hood above the window would otherwise hold rain.
-    # Bottom sits at the gasket top so water on the glass runs out.
-    for a in (45, 135, 225, 315):
-        cut.append(box(WINDOW_D / 2 - 1.0, -DRAIN_W / 2, zf + min(GASKET_T, 0.8),
-                       HOOD_RO + 1.0, DRAIN_W / 2, z_win + 1.5).rotate([0, 0, a]))
+    cut.append(cyl(0, 0, zf, w["z_rim"] + 1, WINDOW_D / 2))          # glass + gasket pocket
     tube = body - union(cut)
 
     def ring(z_t, r_in):      # flat top, 45-degree underside
@@ -490,87 +470,89 @@ def make_tube():
     return tube + union(rings)
 
 
-# ---------------------------------------------------------------- window retention
-def ring_seat_z():
-    """Height of the retaining ring's body bottom when it is tight on the glass."""
+# ---------------------------------------------------------------- window cap (bayonet)
+def win_geometry():
+    """Heights in tube coordinates. The cap is described at its drop-in pose: pads resting on
+    the glass with the gasket uncompressed; locking lowers it by WB_SQUASH."""
     _, _, zf = tube_geometry()
-    return zf + GASKET_T + GLASS_T + PAD_H
+    z_rim = zf + RIM_H
+    z_glass = zf + GASKET_T + GLASS_T
+    c_lo = z_rim - (WB_COLLAR_R - TUBE_RO) - WB_COLLAR_MIN       # collar underside at the tube wall
+    z_lt = c_lo + (WB_LUG_IN - TUBE_RO) - WB_CLR                 # lug top at its tip
+    return {"zf": zf, "z_rim": z_rim, "z_glass": z_glass, "c_lo": c_lo, "z_lt": z_lt,
+            "z_lb": z_lt - WB_LUG_TIP, "z_plate0": z_glass + PAD_H,
+            "z_plate1": z_glass + PAD_H + CAP_PLATE_T, "z_top": z_glass + DEW_SHIELD}
 
-def ring_major_r():
-    return HOOD_BORE_R + THREAD_H - THREAD_CLR
+def window_collar():
+    """Collar round the tube top: 3 entry gaps, a 45-degree underside that ramps down along the
+    clockwise twist, and a stop under it for each lug. Prints without supports."""
+    w = win_geometry()
+    r0, r1, c_lo, zr = TUBE_RO - 0.01, WB_COLLAR_R, w["c_lo"], w["z_rim"]
+    under = cyl(0, 0, c_lo, c_lo + (r1 - TUBE_RO), TUBE_RO, r1) + cyl(0, 0, c_lo + (r1 - TUBE_RO) - 0.01, zr + 1, r1 + 1)
+    col0 = (cyl(0, 0, c_lo, zr, r1) - cyl(0, 0, c_lo - 1, zr + 1, r0)) ^ under
+    band = cyl(0, 0, zr - WB_COLLAR_MIN, zr, r1) - cyl(0, 0, zr - 2, zr + 1, r0)
+    parts = []
+    half_gap, half_lug = WB_GAP_W / 2, WB_LUG_W / 2
+    z_sb = w["z_lb"] - WB_SQUASH - 0.8                           # stop bottom, below the locked lug
+    stop0 = ((cyl(0, 0, z_sb, zr, r1) - cyl(0, 0, z_sb - 1, zr + 1, r0))
+             ^ (cyl(0, 0, z_sb, z_sb + (r1 - TUBE_RO), TUBE_RO, r1) + cyl(0, 0, z_sb + (r1 - TUBE_RO) - 0.01, zr + 1, r1 + 1)))
+    for k in range(WB_N):
+        g = 360.0 * k / WB_N
+        e, nxt = g - half_gap, g - 360.0 / WB_N + half_gap
+        steps = 11
+        for i in range(steps):
+            a1 = e - WB_RAMP_DEG * i / steps
+            a0 = e - WB_RAMP_DEG * (i + 1) / steps
+            d = WB_RAMP * (i + 0.5) / steps
+            parts.append((col0 ^ sector(r1 + 1, a0, a1, c_lo - 2, zr + 1)).translate([0, 0, -d]))
+        parts.append((col0 ^ sector(r1 + 1, nxt, e - WB_RAMP_DEG, c_lo - 2, zr + 1)).translate([0, 0, -WB_RAMP]))
+        parts.append(band ^ sector(r1 + 1, nxt, e, c_lo - 2, zr + 1))
+        stop_a = g - WB_TWIST - half_lug
+        parts.append(stop0 ^ sector(r1 + 1, stop_a - 16.0, stop_a - 0.5, z_sb - 1, zr + 1))
+    return union(parts)
 
-def guide_r():
-    """Guide bore radius above the hood thread."""
-    return ring_major_r() + GUIDE_CLR
-
-def thread_len():
-    """Hood thread runs from the window step to the top of the seated ring."""
-    _, _, zf = tube_geometry()
-    return ring_seat_z() + RING_H - (zf + WINDOW_T)
-
-def ring_rot(z_bottom):
-    """Rotation (deg) that puts the ring's thread in phase with the hood's at height z_bottom."""
-    _, _, zf = tube_geometry()
-    return 360.0 * (z_bottom + RING_PILOT - (zf + WINDOW_T)) / THREAD_P
-
-def make_retainer():
-    """Screw-in retaining ring, local coords: body bottom at z=0, pads below.
-    Bottom RING_PILOT is a smooth pilot that rides inside the hood's thread crests."""
-    r_maj = ring_major_r()
-    r_min = HOOD_BORE_R - THREAD_CLR
-    th_h = RING_H - RING_PILOT
-    body = thread(r_min, r_maj, THREAD_P, th_h).translate([0, 0, RING_PILOT])
-    ch = 1.0                                   # chamfer thread ends (also absorbs elephant's foot)
-    zb = RING_PILOT
-    env = (cyl(0, 0, zb, zb + ch, r_min + 0.1, r_maj + 0.05) + cyl(0, 0, zb + ch, RING_H - ch, r_maj + 0.05)
-           + cyl(0, 0, RING_H - ch, RING_H, r_maj + 0.05, r_min + 0.1))
-    pilot = cyl(0, 0, 0, RING_PILOT + 0.01, HOOD_BORE_R - PILOT_CLR)
-    pilot = pilot ^ (cyl(0, 0, 0, 0.6, HOOD_BORE_R - PILOT_CLR - 0.6, HOOD_BORE_R - PILOT_CLR)
-                     + cyl(0, 0, 0.6, RING_PILOT + 0.02, HOOD_BORE_R - PILOT_CLR))   # chamfered nose
-    ring = ((body ^ env) + pilot) - cyl(0, 0, -1, RING_H + 1, RING_ID / 2)
-    # two notches on top for the key
-    for a in (0, 180):
-        ring = ring - box(RING_ID / 2 - 0.5, -1.5, RING_H - 1.5, r_min - 0.6, 1.5, RING_H + 1).rotate([0, 0, a])
-    # pads that press the glass (gaps between them let water out)
+def make_cap():
+    """Window cap + dew shield in tube coordinates at its drop-in pose (lugs centred on the
+    collar gaps at 0/120/240 deg). Prints upside down: dew-shield rim on the bed."""
+    w = win_geometry()
+    so = WB_SLEEVE_R + CAP_WALL
+    dew_o = DEW_R + DEW_WALL
+    zp0, zp1, zt = w["z_plate0"], w["z_plate1"], w["z_top"]
+    sleeve = cyl(0, 0, w["z_lb"], zp1, so) - cyl(0, 0, w["z_lb"] - 1, zp0, WB_SLEEVE_R)
+    plate = cyl(0, 0, zp0 - 0.01, zp1, so) - cyl(0, 0, zp0 - 1, zp1 + 1, CAP_BORE_R)
+    cone_h = so - dew_o
+    shield = (cyl(0, 0, zp1 - 0.01, zp1 + cone_h, so, dew_o) + cyl(0, 0, zp1 + cone_h - 0.01, zt, dew_o)
+              - cyl(0, 0, zp1 - 0.02, zp1 + (DEW_R - CAP_BORE_R) + 0.01, CAP_BORE_R, DEW_R)
+              - cyl(0, 0, zp1 + (DEW_R - CAP_BORE_R), zt + 1, DEW_R))
+    cap = (sleeve + plate + shield) - cyl(0, 0, zp0 - 1, zp1 + 0.02, CAP_BORE_R)
+    # lugs: 45-degree top faces that bear on the collar's underside
+    lug_ring = (cyl(0, 0, w["z_lb"], w["z_lt"] + (WB_SLEEVE_R - WB_LUG_IN), WB_SLEEVE_R + 0.01)
+                - cyl(0, 0, w["z_lb"] - 1, w["z_lt"] + 3, WB_LUG_IN)
+                - cyl(0, 0, w["z_lt"], w["z_lt"] + (WB_SLEEVE_R - WB_LUG_IN) + 0.01, WB_LUG_IN, WB_SLEEVE_R + 0.01))
+    for k in range(WB_N):
+        c = 360.0 * k / WB_N
+        cap = cap + (lug_ring ^ sector(so, c - WB_LUG_W / 2, c + WB_LUG_W / 2, w["z_lb"] - 1, w["z_lt"] + 4))
+    # pads on the glass, over the gasket bead
     rp = (PAD_R0 + PAD_R1) / 2
-    pads = [cyl(rp * math.cos(math.radians(a)), rp * math.sin(math.radians(a)), -PAD_H, 0.01,
-                (PAD_R1 - PAD_R0) / 2) for a in np.arange(0, 360, 360 / N_PADS) + 22.5]
-    return ring + union(pads)
+    cap = cap + union([cyl(rp * math.cos(math.radians(a)), rp * math.sin(math.radians(a)), w["z_glass"], zp0 + 0.01,
+                           (PAD_R1 - PAD_R0) / 2) for a in np.arange(0, 360, 360 / N_PADS) + 22.5])
+    cut = []
+    # drain windows: water on the glass runs out between the pads, over the rim and out here
+    for a in (0, 90, 180, 270):
+        cut.append(box(WB_SLEEVE_R - 0.5, -CAP_DRAIN_W / 2, w["z_rim"] - 0.4, so + 1, CAP_DRAIN_W / 2, zp0 + 0.8).rotate([0, 0, a + 45]))
+    # grip flutes
+    for a in range(0, 360, 12):
+        cut.append(cyl((so + 0.35) * math.cos(math.radians(a)), (so + 0.35) * math.sin(math.radians(a)), w["z_lb"] - 1, zp1 - 0.5, 0.9))
+    return cap - union(cut)
 
 def make_gasket():
-    """Flat ring with a trapezoid bead directly under the retaining-ring pads."""
+    """Flat ring with a trapezoid bead directly under the cap's pads."""
     base = cyl(0, 0, 0, GASKET_BASE, WINDOW_D / 2 - 0.2) - cyl(0, 0, -1, GASKET_BASE + 1, GASKET_ID / 2)
     rp = (PAD_R0 + PAD_R1) / 2
     z0, z1 = GASKET_BASE - 0.01, GASKET_T
     bead = (cyl(0, 0, z0, z1, rp + 0.8, rp + 0.3)
             - cyl(0, 0, z0 - 0.01, z1 + 0.01, rp - 0.8, rp - 0.3))
     return base + bead
-
-def make_key():
-    """Key for the retaining ring, printed knob-down. An inner shaft fills the guide
-    bore and an outer sleeve slides over the hood, so the ring is held square while
-    it starts; the tabs engage the ring's notches."""
-    _, _, zf = tube_geometry()
-    z_top = zf + WINDOW_T + DEW_SHIELD
-    reach = z_top - (ring_seat_z() + RING_H)        # rim to seated ring top
-    knob_h = 6.0
-    r_shaft = guide_r() - 0.3
-    sleeve_in = HOOD_RO + 0.2
-    zc = zf - 3.0                                   # bottom of the thick hood section
-    sleeve_l = min(20.0, (z_top + 2.0) - zc - 0.3)  # as long as possible without reaching the taper
-    knob = cyl(0, 0, 0, knob_h, sleeve_in + 2.4)
-    for a in range(0, 360, 30):                # grip flutes
-        knob = knob - cyl((sleeve_in + 3.4) * math.cos(math.radians(a)), (sleeve_in + 3.4) * math.sin(math.radians(a)), -1, knob_h + 1, 2.0)
-    shaft = cyl(0, 0, knob_h - 0.01, knob_h + reach + 2.0, r_shaft)     # +2: reaches a ring still 2 mm high
-    sleeve = cyl(0, 0, knob_h - 0.01, knob_h + sleeve_l, sleeve_in + 2.4) - cyl(0, 0, knob_h - 1, knob_h + sleeve_l + 1, sleeve_in)
-    key = (knob + shaft + sleeve) - cyl(0, 0, -1, knob_h + reach + 5, 9.0)
-    zt = knob_h + reach + 2.0
-    r_notch_out = HOOD_BORE_R - THREAD_CLR - 0.6
-    for a in (0, 180):
-        key = key + box(RING_ID / 2 - 0.2, -1.2, zt - 0.01, r_notch_out - 0.3, 1.2, zt + 1.3).rotate([0, 0, a])
-    # spigot that fits the ring's bore, so ring and key turn as one square unit
-    key = key + (cyl(0, 0, zt - 0.01, zt + 2.5, RING_ID / 2 - 0.2) - cyl(0, 0, zt - 1, zt + 3, RING_ID / 2 - 1.8))
-    return key
 
 
 # ---------------------------------------------------------------- run
@@ -580,10 +562,9 @@ if __name__ == "__main__":
     save(lid.translate([0, 0, -IH]), "lid.stl")                      # prints right side up
     save(make_tube_gasket(), "tube_gasket_TPU.stl")
     save(tube, "fov_tube.stl")
-    # retaining ring printed upside down (notched top on the bed, pads up)
-    save(make_retainer().mirror([0, 0, 1]).translate([0, 0, RING_H]), "window_ring.stl")
+    # window cap printed upside down (dew-shield rim on the bed)
+    save(make_cap().mirror([0, 0, 1]).translate([0, 0, win_geometry()["z_top"]]), "window_cap.stl")
     save(make_gasket(), "window_gasket_TPU.stl")
-    save(make_key(), "window_ring_key.stl")
     # panel printed outer face down: rotate so +X (outer face) becomes the bed
     panel = make_panel().rotate([0, 90, 0])
     save(panel.translate([0, 0, -panel.bounding_box()[2]]), "thermo_panel.stl")
