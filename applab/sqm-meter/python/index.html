@@ -52,8 +52,18 @@
   th, td { text-align: right; padding: 5px 6px; border-bottom: 1px solid var(--line); }
   th:first-child, td:first-child { text-align: left; }
   th { color: var(--dim); font-weight: 500; }
-  #msg { min-height: 1.4em; font-size: 13px; }
-  #msg.err { color: var(--bad); } #msg.ok { color: var(--good); }
+  #msg, #lmsg { min-height: 1.4em; font-size: 13px; }
+  #msg.err, #lmsg.err { color: var(--bad); } #msg.ok, #lmsg.ok { color: var(--good); }
+  .logs .row label { color: var(--dim); font-size: 13px; display: flex; gap: 8px; align-items: center; }
+  .logs p { margin: 0 0 10px; color: var(--dim); font-size: 13px; }
+  .logs td.sel, .logs th.sel { width: 28px; text-align: center; }
+  .logs th:nth-child(2), .logs td:nth-child(2) { text-align: left; }
+  .logs td a, .logs td { white-space: nowrap; }
+  @media (max-width: 640px) { .logs .wide { display: none; } .logs .now { display: block; margin: 0; } }
+  .logs td .row { justify-content: flex-end; gap: 6px; }
+  .logs .now { color: var(--good); font-size: 12px; margin-left: 6px; }
+  #preview { font-size: 13px; color: var(--dim); margin-top: 8px; }
+  #preview code { color: var(--text); }
   a { color: var(--accent); }
   @media (max-width: 520px) { .big { font-size: 36px; } }
 </style>
@@ -65,7 +75,7 @@
   <span id="updated" class="tag">connecting…</span>
   <span class="sp"></span>
   <span id="svc" class="tag" title="Point ASCOM / NMEA clients here">–</span>
-  <a href="/csv">CSV log</a>
+  <a href="/csv" title="Tonight's log">CSV log</a>
   <button id="night" title="Red-only display to keep your night vision">Night mode</button>
 </header>
 
@@ -171,6 +181,29 @@
       <tbody id="sessions"><tr><td colspan="8" style="color:var(--dim)">No sessions yet.</td></tr></tbody>
     </table></div>
     <div class="row" style="margin-top:12px"><button class="danger" id="reset">Reset calibration</button></div>
+  </section>
+  <section class="card logs">
+    <h2>Log files <span id="logTotal" class="tag">–</span></h2>
+    <p>One CSV per night, named for the evening it starts (a night runs from local noon to noon),
+      with one averaged row per minute.</p>
+    <div class="row">
+      <label>Delete files older than <input id="olderDate" type="date"></label>
+      <button id="olderPreview">Preview</button>
+      <button class="danger" id="olderGo" disabled>Delete</button>
+    </div>
+    <div id="preview">Pick a date: every night before it is deleted, that night and later ones are kept.</div>
+    <div class="tablewrap"><table>
+      <thead><tr><th class="sel"><input type="checkbox" id="selAll" title="Select all"></th>
+        <th>File</th><th class="wide">Night</th><th class="wide">Rows</th><th>Size</th><th class="wide">Last written (UTC)</th><th></th></tr></thead>
+      <tbody id="logs"><tr><td colspan="7" style="color:var(--dim)">Loading…</td></tr></tbody>
+    </table></div>
+    <div class="row" style="margin-top:12px">
+      <button class="danger" id="delSel" disabled>Delete selected</button>
+      <span class="sp" style="flex:1"></span>
+      <label>Delete automatically after <input id="retDays" type="number" min="0" step="1" style="width:6em"> days (0 = never)</label>
+      <button id="retSave">Save</button>
+    </div>
+    <div id="lmsg"></div>
   </section>
 </main>
 
@@ -357,12 +390,114 @@ $("reset").onclick = async () => {
   catch (e) { msg(e.message); }
   $("reset").dataset.armed = ""; $("reset").textContent = "Reset calibration";
 };
+// ---------------------------------------------------------------- log files
+function lmsg(text, ok) { const m = $("lmsg"); m.textContent = text; m.className = ok ? "ok" : "err"; }
+function size(b) { return b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(1)} MB`; }
+function arm(btn, label, armedLabel, action) {
+  // two clicks to delete: the first arms the button for 4 s
+  if (btn.dataset.armed !== "1") {
+    btn.dataset.armed = "1"; btn.textContent = armedLabel;
+    btn._t = setTimeout(() => { btn.dataset.armed = ""; btn.textContent = label; }, 4000);
+    return;
+  }
+  clearTimeout(btn._t); btn.dataset.armed = ""; btn.textContent = label;
+  action();
+}
+function selected() { return [...document.querySelectorAll("#logs input[data-name]:checked")].map(c => c.dataset.name); }
+function updateSel() {
+  const n = selected().length;
+  $("delSel").disabled = !n;
+  $("delSel").textContent = n ? `Delete selected (${n})` : "Delete selected";
+}
+
+async function loadLogs() {
+  try {
+    const d = await api("/api/logs");
+    $("logTotal").textContent = `${d.files.length} file${d.files.length === 1 ? "" : "s"} · ${size(d.total_bytes)}`;
+    if (document.activeElement !== $("retDays")) $("retDays").value = d.retention_days;
+    if (!$("olderDate").value) $("olderDate").value = d.tonight;
+    const keep = new Set(selected());
+    const tb = $("logs");
+    tb.innerHTML = d.files.length ? "" : '<tr><td colspan="7" style="color:var(--dim)">No log files yet.</td></tr>';
+    for (const f of d.files) {
+      const tr = document.createElement("tr");
+      const url = "/logs/" + encodeURIComponent(f.name);
+      tr.innerHTML = `<td class="sel"><input type="checkbox" data-name="${f.name}"${keep.has(f.name) ? " checked" : ""}></td>
+        <td><a href="${url}" download>${f.name}</a>${f.current ? '<span class="now">tonight</span>' : ""}</td>
+        <td class="wide">${f.night || f.date + " (older format)"}</td><td class="wide">${f.rows ?? "–"}</td><td>${size(f.bytes)}</td>
+        <td class="wide">${f.modified.replace("T", " ").slice(0, 16)}</td>
+        <td><div class="row"><a class="wide" href="${url}" download>Download</a>
+          <button class="danger" data-del="${f.name}">Delete</button></div></td>`;
+      tb.appendChild(tr);
+    }
+    tb.querySelectorAll("input[data-name]").forEach(c => c.onchange = updateSel);
+    tb.querySelectorAll("button[data-del]").forEach(b => b.onclick = () =>
+      arm(b, "Delete", "Click again", () => deleteNames([b.dataset.del])));
+    $("selAll").checked = d.files.length > 0 && keep.size === d.files.length;
+    updateSel();
+  } catch (e) { lmsg(e.message); }
+}
+
+async function deleteNames(names) {
+  try {
+    const r = (await api("/api/logs/delete", { names })).result;
+    lmsg(`Deleted ${r.deleted.length} file${r.deleted.length === 1 ? "" : "s"}.` +
+         (r.missing.length ? ` Not found: ${r.missing.join(", ")}` : ""), !r.missing.length);
+  } catch (e) { lmsg(e.message); }
+  resetPreview(); loadLogs();
+}
+
+function resetPreview() {
+  $("olderGo").disabled = true; $("olderGo").dataset.armed = ""; $("olderGo").textContent = "Delete";
+  $("preview").textContent = "Pick a date: every night before it is deleted, that night and later ones are kept.";
+}
+$("olderDate").onchange = resetPreview;
+$("olderPreview").onclick = async () => {
+  const date = $("olderDate").value;
+  if (!date) return lmsg("Pick a date first.");
+  try {
+    const m = (await api("/api/logs/delete_older", { date, dry_run: true })).result.matched;
+    $("preview").innerHTML = m.length
+      ? `${m.length} file${m.length === 1 ? "" : "s"} older than <code>${date}</code>: ` + m.map(n => `<code>${n}</code>`).join(", ")
+      : `Nothing is older than <code>${date}</code>.`;
+    $("olderGo").disabled = !m.length;
+    $("olderGo").textContent = m.length ? `Delete ${m.length}` : "Delete";
+  } catch (e) { lmsg(e.message); }
+};
+$("olderGo").onclick = () => {
+  const label = $("olderGo").textContent;
+  arm($("olderGo"), label, "Click again to delete", async () => {
+    try {
+      const r = (await api("/api/logs/delete_older", { date: $("olderDate").value, dry_run: false })).result;
+      lmsg(`Deleted ${r.deleted.length} file${r.deleted.length === 1 ? "" : "s"} older than ${$("olderDate").value}.`, true);
+    } catch (e) { lmsg(e.message); }
+    resetPreview(); loadLogs();
+  });
+};
+$("selAll").onchange = () => {
+  document.querySelectorAll("#logs input[data-name]").forEach(c => c.checked = $("selAll").checked);
+  updateSel();
+};
+$("delSel").onclick = () => {
+  const names = selected(), label = $("delSel").textContent;
+  arm($("delSel"), label, `Click again to delete ${names.length}`, () => deleteNames(names));
+};
+$("retSave").onclick = async () => {
+  try {
+    const days = Math.max(0, Math.floor(+$("retDays").value || 0));
+    await api("/api/logs/retention", { days });
+    lmsg(days ? `Files older than ${days} days are now deleted automatically.` : "Automatic deletion is off; files are kept until you delete them.", true);
+    loadLogs();
+  } catch (e) { lmsg(e.message); }
+};
+
 $("hours").onchange = loadHistory;
 window.addEventListener("resize", () => lastHist && drawChart(lastHist));
 
-refresh(); loadHistory();
+refresh(); loadHistory(); loadLogs();
 setInterval(refresh, 3000);
 setInterval(loadHistory, 30000);
+setInterval(loadLogs, 60000);
 </script>
 </body>
 </html>

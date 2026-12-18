@@ -17,16 +17,21 @@ calibration (zero point, offset, dark), keeps history, logs CSV, and serves:
   POST /api/calibration/session/delete {"id": "..."}
   POST /api/calibration/reset
   GET  /api/gps                   NEO-7M position / fix / satellites / UTC
-  GET  /csv                       full log
+  GET  /csv                       tonight's log (one CSV per night, one row per minute)
+  GET  /api/logs                  list of log files
+  GET  /logs/<name>               download one log file
+  POST /api/logs/delete           {"names": ["sqm_2026-12-01.csv", ...]}
+  POST /api/logs/delete_older     {"date": "2026-12-01", "dry_run": true}  files older than the date
+  POST /api/logs/retention        {"days": 365}   0 = keep forever
 
 Also started:
   TCP 10110   raw NMEA stream from the GPS (NMEA-over-TCP) for PC software
   TCP 11111   ASCOM Alpaca ObservingConditions device (see alpaca.py)
   UDP 32227   Alpaca discovery
 """
-import csv, json, math, os, statistics, threading, time, uuid
+import csv, json, math, os, re, statistics, threading, time, uuid
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -41,7 +46,10 @@ NMEA_PORT = int(os.environ.get("SQM_NMEA_PORT", "10110"))
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.environ.get("SQM_DATA_DIR", HERE)
 CAL_FILE = os.path.join(DATA, "calibration.json")
-LOG_FILE = os.path.join(DATA, "sqm_log.csv")
+LOG_FILE = os.path.join(DATA, "sqm_log.csv")          # legacy single log (still listed)
+LOG_DIR = os.path.join(DATA, "logs")                    # one CSV per night: sqm_YYYY-MM-DD.csv
+SETTINGS_FILE = os.path.join(DATA, "settings.json")
+os.makedirs(LOG_DIR, exist_ok=True)
 INDEX = os.path.join(HERE, "index.html")
 
 GAIN_MULT = [1.0, 25.0, 428.0, 9876.0]
@@ -50,27 +58,101 @@ INT_MS = 600.0
 LUX_DF = 408.0                       # TSL2591 lux coefficient (Adafruit/ams)
 STALE_S = 60
 
-LOG_FIELDS = ["utc", "mpsas", "mpsas_uncal", "err", "raw_norm", "counts", "samples",
+LOG_FIELDS = ["utc", "readings", "mpsas", "mpsas_uncal", "err", "raw_norm", "counts", "samples",
               "gain_idx", "temp_c", "rh", "dewpoint_c", "zero_point", "offset", "dark_norm",
               "gps_lat", "gps_lon", "gps_alt_m", "gps_sats"]
-
-def rotate_old_log():
-    """Older logs have fewer columns; move them aside instead of mixing formats."""
-    try:
-        with open(LOG_FILE) as f:
-            header = f.readline().strip().split(",")
-    except OSError:
-        return
-    if header != LOG_FIELDS:
-        os.replace(LOG_FILE, LOG_FILE.replace(".csv", time.strftime("_%Y%m%d-%H%M%S.csv")))
 
 lock = threading.Lock()
 gps = GPS()
 tsl = {}                             # latest frame
 env = {}                             # latest environment
 sqm = {}                             # latest completed SQM reading
-sqm_hist = deque(maxlen=50000)       # (t, raw_norm, counts, samples, gain)
+sqm_hist = deque(maxlen=20000)       # raw readings (t, raw_norm, counts, samples, gain), for calibration
+chart_hist = deque(maxlen=72 * 60 + 60)   # one point per minute (t, mean raw_norm), for the chart
 env_hist = deque(maxlen=30000)       # (t, temp_c, rh)
+acc = {"m": None}                    # readings of the minute being averaged
+
+
+# ---------------------------------------------------------------- settings + log files
+def load_settings():
+    try:
+        with open(SETTINGS_FILE) as f:
+            return {"retention_days": 0, "longitude": None, **json.load(f)}
+    except (OSError, ValueError):
+        return {"retention_days": 0, "longitude": None}
+
+def save_settings():
+    tmp = SETTINGS_FILE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(settings, f, indent=2)
+    os.replace(tmp, SETTINGS_FILE)
+
+settings = load_settings()
+NIGHT_RE = re.compile(r"^sqm_(\d{4}-\d{2}-\d{2})\.csv$")
+LEGACY_RE = re.compile(r"^sqm_log[\w.-]*\.csv$")
+
+def night_of(ts):
+    """Date of the evening a night starts. Nights run local noon to noon: local solar
+    time from the GPS longitude when known, otherwise the board's own time zone."""
+    lon = settings.get("longitude")
+    off = lon / 15.0 * 3600 if lon is not None else time.localtime(ts).tm_gmtoff
+    return datetime.fromtimestamp(ts + off - 12 * 3600, timezone.utc).date()
+
+def night_file(ts):
+    return os.path.join(LOG_DIR, f"sqm_{night_of(ts).isoformat()}.csv")
+
+def log_path(name):
+    """Map a listed log name to its path; None if it isn't one of ours."""
+    if NIGHT_RE.match(name):
+        return os.path.join(LOG_DIR, name)
+    if LEGACY_RE.match(name):
+        return os.path.join(DATA, name)
+    return None
+
+def list_logs():
+    out = []
+    current = os.path.basename(night_file(time.time()))
+    entries = [(n, LOG_DIR) for n in os.listdir(LOG_DIR) if NIGHT_RE.match(n)]
+    entries += [(n, DATA) for n in os.listdir(DATA) if LEGACY_RE.match(n)]
+    for n, d in entries:
+        p = os.path.join(d, n)
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        m = NIGHT_RE.match(n)
+        night = m.group(1) if m else None
+        rows = None
+        if st.st_size < 5_000_000:
+            with open(p, "rb") as f:
+                rows = max(0, sum(1 for _ in f) - 1)
+        out.append({"name": n, "night": night,
+                    "date": night or datetime.fromtimestamp(st.st_mtime).date().isoformat(),
+                    "bytes": st.st_size, "rows": rows, "current": n == current,
+                    "modified": datetime.fromtimestamp(st.st_mtime, timezone.utc).isoformat(timespec="seconds")})
+    out.sort(key=lambda x: (x["date"], x["name"]), reverse=True)
+    return out
+
+def delete_logs(names):
+    deleted, missing = [], []
+    for n in names:
+        p = log_path(str(n))
+        if p and os.path.exists(p):
+            os.remove(p)
+            deleted.append(n)
+        else:
+            missing.append(n)
+    return deleted, missing
+
+def older_than(date_str):
+    cutoff = datetime.strptime(date_str, "%Y-%m-%d").date().isoformat()
+    return [f["name"] for f in list_logs() if f["date"] < cutoff]
+
+def apply_retention():
+    days = int(settings.get("retention_days") or 0)
+    if days > 0:
+        cutoff = (night_of(time.time()) - timedelta(days=days)).isoformat()
+        delete_logs([f["name"] for f in list_logs() if f["date"] < cutoff])
 
 
 # ---------------------------------------------------------------- calibration
@@ -162,6 +244,41 @@ def on_env_update(temp_c, rh, ok):
         if ok:
             env_hist.append((now, temp_c, rh))
 
+def flush_minute():
+    """Write the averaged minute (lock held): one CSV row and one chart point."""
+    if acc.get("m") is None or acc["n"] == 0:
+        acc["m"] = None
+        return
+    t0 = acc["m"] * 60
+    rn = acc["rn"] / acc["n"]
+    chart_hist.append((t0 + 30, rn))
+    m, u = to_mpsas(rn), uncal_mpsas(rn)
+    e = env if env.get("ok") and t0 + 60 - env.get("t", 0) < STALE_S + 60 else {}
+    td = dew_point(e["temp_c"], e["rh"]) if e and e["rh"] > 0 else None
+    row = {"utc": utc(t0), "readings": acc["n"], "mpsas": r(m, 3), "mpsas_uncal": r(u, 3),
+           "err": r(1.0857 / math.sqrt(acc["counts"]), 4) if acc["counts"] > 0 else None,
+           "raw_norm": f"{rn:.6g}", "counts": acc["counts"], "samples": acc["samples"],
+           "gain_idx": acc["gain"], "temp_c": r(e.get("temp_c"), 2),
+           "rh": r(e.get("rh"), 1), "dewpoint_c": r(td, 2),
+           "zero_point": cal["zero_point"], "offset": r(current_offset(), 3),
+           "dark_norm": cal["dark_norm"]}
+    g = gps.view()
+    if g.get("fix"):
+        row.update(gps_lat=g["latitude"], gps_lon=g["longitude"],
+                   gps_alt_m=g["altitude_m"], gps_sats=g["satellites_used"])
+        if g["longitude"] is not None and (settings.get("longitude") is None
+                                           or abs(settings["longitude"] - g["longitude"]) > 0.5):
+            settings["longitude"] = round(g["longitude"], 3)
+            save_settings()
+    path = night_file(t0)
+    new = not os.path.exists(path)
+    with open(path, "a", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=LOG_FIELDS)
+        if new:
+            w.writeheader()
+        w.writerow(row)
+    acc["m"] = None
+
 def on_sqm_update(counts, samples, gain_idx):
     if samples <= 0:
         return
@@ -170,26 +287,37 @@ def on_sqm_update(counts, samples, gain_idx):
     with lock:
         sqm.update(counts=counts, samples=samples, gain_idx=gain_idx, raw_norm=rn, t=now)
         sqm_hist.append((now, rn, counts, samples, gain_idx))
-        m, u = to_mpsas(rn), uncal_mpsas(rn)
-        e = env if env.get("ok") and now - env.get("t", 0) < STALE_S else {}
-        td = dew_point(e["temp_c"], e["rh"]) if e and e["rh"] > 0 else None
-        row = {"utc": utc(now), "mpsas": r(m, 3), "mpsas_uncal": r(u, 3),
-               "err": r(1.0857 / math.sqrt(counts), 4) if counts > 0 else None,
-               "raw_norm": f"{rn:.6g}", "counts": counts, "samples": samples,
-               "gain_idx": gain_idx, "temp_c": r(e.get("temp_c"), 2),
-               "rh": r(e.get("rh"), 1), "dewpoint_c": r(td, 2),
-               "zero_point": cal["zero_point"], "offset": r(current_offset(), 3),
-               "dark_norm": cal["dark_norm"]}
-        g = gps.view()
-        if g.get("fix"):
-            row.update(gps_lat=g["latitude"], gps_lon=g["longitude"],
-                       gps_alt_m=g["altitude_m"], gps_sats=g["satellites_used"])
-        new = not os.path.exists(LOG_FILE)
-        with open(LOG_FILE, "a", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=LOG_FIELDS)
-            if new:
-                w.writeheader()
-            w.writerow(row)
+        minute = int(now // 60)
+        if acc.get("m") != minute:
+            flush_minute()
+            acc.update(m=minute, rn=0.0, n=0, counts=0, samples=0, gain=gain_idx)
+        acc["rn"] += rn; acc["n"] += 1
+        acc["counts"] += counts; acc["samples"] += samples; acc["gain"] = gain_idx
+
+def seed_chart():
+    """Refill the chart from the last few nightly files after a restart."""
+    since = time.time() - 72 * 3600
+    for name in sorted(n for n in os.listdir(LOG_DIR) if NIGHT_RE.match(n))[-4:]:
+        try:
+            with open(os.path.join(LOG_DIR, name), newline="") as f:
+                for row in csv.DictReader(f):
+                    t = datetime.fromisoformat(row["utc"].replace("Z", "+00:00")).timestamp() + 30
+                    if t >= since and row.get("raw_norm"):
+                        chart_hist.append((t, float(row["raw_norm"])))
+        except (OSError, ValueError, KeyError):
+            continue
+
+def housekeeping():
+    """Close out minutes when readings pause (e.g. daylight), apply retention hourly."""
+    last_ret = 0
+    while True:
+        time.sleep(15)
+        with lock:
+            if acc.get("m") is not None and acc["m"] < int(time.time() // 60):
+                flush_minute()
+            if time.time() - last_ret > 3600:
+                apply_retention()
+                last_ret = time.time()
 
 
 # ---------------------------------------------------------------- API views (call with lock held)
@@ -234,7 +362,10 @@ def view_env():
 
 def view_history(hours):
     since = time.time() - hours * 3600
-    pts = [{"t": round(t), "mpsas": r(to_mpsas(rn), 3)} for t, rn, *_ in sqm_hist if t >= since]
+    rows = list(chart_hist)
+    if acc.get("m") is not None and acc["n"]:
+        rows.append((acc["m"] * 60 + 30, acc["rn"] / acc["n"]))   # the minute in progress
+    pts = [{"t": round(t), "mpsas": r(to_mpsas(rn), 3)} for t, rn in rows if t >= since]
     envp = [{"t": round(t), "temp_c": round(tc, 2), "rh": round(h, 1)}
             for t, tc, h in env_hist if t >= since]
     return {"hours": hours, "sqm": pts, "environment": envp}
@@ -307,7 +438,37 @@ def act_reset(_):
     save_cal()
     return cal_summary()
 
+def act_logs_delete(body):
+    names = body.get("names")
+    if not isinstance(names, list) or not names:
+        raise ValueError("give a list of file names")
+    deleted, missing = delete_logs(names)
+    return {"deleted": deleted, "missing": missing}
+
+def act_logs_older(body):
+    date = str(body.get("date", ""))
+    try:
+        names = older_than(date)
+    except ValueError:
+        raise ValueError("date must be YYYY-MM-DD")
+    if body.get("dry_run", True):
+        return {"matched": names, "deleted": []}
+    deleted, _ = delete_logs(names)
+    return {"matched": names, "deleted": deleted}
+
+def act_logs_retention(body):
+    days = int(body.get("days", 0))
+    if days < 0:
+        raise ValueError("days must be 0 (keep forever) or more")
+    settings["retention_days"] = days
+    save_settings()
+    apply_retention()
+    return {"retention_days": days}
+
 ACTIONS = {"/api/calibration/reference": act_reference,
+           "/api/logs/delete": act_logs_delete,
+           "/api/logs/delete_older": act_logs_older,
+           "/api/logs/retention": act_logs_retention,
            "/api/calibration/offset": act_offset,
            "/api/calibration/dark": act_dark,
            "/api/calibration/dark/clear": act_dark_clear,
@@ -363,11 +524,24 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/history":
                 hours = float(parse_qs(u.query).get("hours", ["6"])[0])
                 return self._json(view_history(max(0.1, min(hours, 72))))
-            if p == "/csv":
-                if not os.path.exists(LOG_FILE):
-                    return self._send(404, "text/plain", "no data yet\n")
-                with open(LOG_FILE, "rb") as f:
-                    return self._send(200, "text/csv", f.read())
+            if p == "/api/logs":
+                files = list_logs()
+                return self._json({"files": files, "total_bytes": sum(f["bytes"] for f in files),
+                                   "retention_days": settings.get("retention_days", 0),
+                                   "tonight": night_of(time.time()).isoformat()})
+            if p == "/csv" or p.startswith("/logs/"):
+                name = os.path.basename(night_file(time.time())) if p == "/csv" else p[len("/logs/"):]
+                path = log_path(name)
+                if not path or not os.path.exists(path):
+                    return self._send(404, "text/plain", "no such log\n")
+                with open(path, "rb") as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/csv")
+                self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                return self.wfile.write(data)
         self._send(404, "text/plain", "not found\n")
 
     def do_POST(self):
@@ -407,7 +581,8 @@ def alpaca_values():
     out["gps_view"] = gps.view()
     return {k: v for k, v in out.items()}
 
-rotate_old_log()
+seed_chart()
+threading.Thread(target=housekeeping, daemon=True).start()
 Bridge.provide("nmea", gps.feed)
 Bridge.provide("tsl_frame", on_tsl_frame)
 Bridge.provide("env_update", on_env_update)

@@ -4,4 +4,6 @@ __pycache__/
 applab/sqm-meter/python/calibration.json
 applab/sqm-meter/python/sqm_log*.csv
 applab/sqm-meter/python/alpaca_id.txt
+applab/sqm-meter/python/logs/
+applab/sqm-meter/python/settings.json
 .DS_Store

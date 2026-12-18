@@ -115,7 +115,7 @@ sudo nmcli device wifi connect "SSID" password "PASSWORD"
 
 | Port | What |
 |---|---|
-| 5001 | Web UI; `/api/current`, `/api/sqm`, `/api/tsl2591`, `/api/environment`, `/api/gps`, `/api/history?hours=6`, `/csv` |
+| 5001 | Web UI; `/api/current`, `/api/sqm`, `/api/tsl2591`, `/api/environment`, `/api/gps`, `/api/history?hours=6`, `/csv` (tonight's log), `/api/logs`, `/logs/<file>` |
 | 11111 | ASCOM Alpaca ObservingConditions: SkyQuality, SkyBrightness, Temperature, Humidity, DewPoint; `GPS.Position` and `SQM.Reading` actions |
 | 32227/udp | Alpaca discovery |
 | 10110 | Raw NMEA over TCP (map to a virtual COM port for N.I.N.A. etc.) |
@@ -191,6 +191,31 @@ also returns the position as JSON for scripts.
 
 **Alternatives**: com0com with com2tcp/hub4com (open source) can do the same bridging, and
 GPSGate can split one GPS across several virtual ports.
+
+## Log files
+
+The app writes one CSV per night to `~/ArduinoApps/sqm-meter/python/logs/` on the board, named
+`sqm_YYYY-MM-DD.csv` for the evening the night starts. A night runs from local solar noon to
+noon (from the GPS longitude; the board's time zone until the first fix), so a whole session
+lands in one file. Each row is the average of one minute of readings, about 1,440 rows and
+roughly 250 KB per day.
+
+Manage them in the **Log files** section of the web page:
+
+- **Download** or **Delete** a file (Delete asks for a second click).
+- Tick several files and use **Delete selected**.
+- **Delete files older than** a date: pick the date, press **Preview** to see the list, then
+  **Delete** and confirm. Nights before that date are deleted; that night and later are kept.
+- **Delete automatically after N days** removes old nights once an hour. 0 (the default)
+  keeps everything until you delete it.
+
+A `sqm_log.csv` from earlier versions (one row per reading) shows in the same list and can be
+deleted the same way. The same actions are available over HTTP:
+
+```bash
+curl -X POST -H "Content-Type: application/json" -d '{"date":"2026-12-01","dry_run":true}' http://<board-ip>:5001/api/logs/delete_older
+curl -X POST -H "Content-Type: application/json" -d '{"date":"2026-12-01","dry_run":false}' http://<board-ip>:5001/api/logs/delete_older
+```
 
 ## Calibrate
 
