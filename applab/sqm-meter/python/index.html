@@ -181,7 +181,7 @@
       <span><i style="background:var(--chart)"></i>median, Moon down</span>
       <span><i style="background:var(--chart2)"></i>median, all dark time</span>
       <span><i class="dash" style="border-color:var(--good)"></i>darkest (95th percentile)</span>
-      <span><i class="bar"></i>Moon illuminated, % (right)</span>
+      <span><i class="bar"></i>Moon lit, % of disc (right)</span>
     </div>
 
     <h3>GPS position per night</h3>
@@ -194,8 +194,12 @@
     <p id="tGpsSum" class="sum"></p>
 
     <div class="tablewrap scroll"><table id="tTable">
-      <thead><tr><th>Night</th><th>Moon</th><th class="wide">Dark h</th><th>Moon down</th><th class="wide">All dark</th>
-        <th class="wide">Darkest</th><th class="wide">Temp °F</th><th>GPS spread</th><th class="wide">Altitude</th><th class="wide">Sats</th></tr></thead>
+      <thead><tr><th>Night</th>
+        <th title="Share of the Moon's disc that is lit, at local midnight: 0% new Moon, 100% full Moon">Moon lit</th>
+        <th class="wide" title="Hours with the Sun more than 18° below the horizon">Dark h</th>
+        <th title="Median sky brightness while the Moon was below the horizon (mag/arcsec²)">SQM Moon down</th>
+        <th class="wide" title="Median sky brightness over all dark time, Moon up or down">SQM all dark</th>
+        <th class="wide" title="Darkest readings of the night (95th percentile)">Darkest</th><th class="wide">Temp °F</th><th>GPS spread</th><th class="wide">Altitude</th><th class="wide">Sats</th></tr></thead>
       <tbody><tr><td colspan="10" style="color:var(--dim)">Loading…</td></tr></tbody>
     </table></div>
 
@@ -301,7 +305,9 @@ $("night").onclick = () => {
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} :
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  const j = await r.json();
+  let j;
+  try { j = await r.json(); }
+  catch (e) { throw new Error(r.status === 404 ? "not found (404)" : `HTTP ${r.status}`); }
   if (j.ok === false) throw new Error(j.error);
   return j;
 }
@@ -801,7 +807,7 @@ function drawNight() {
                           : row("Astronomical darkness", "unknown (no location yet)")) +
     row("Median, Moon down", f1(n.sqm_moonless_median, 2)) + row("Median, all dark time", f1(n.sqm_dark_median, 2)) +
     row("Darkest (95th percentile)", f1(n.sqm_best, 2)) +
-    row("Moon", `${(n.moon_illum * 100).toFixed(0)}% ${n.moon_waxing ? "waxing" : "waning"}`) +
+    row("Moon", `${(n.moon_illum * 100).toFixed(0)}% lit, ${n.moon_waxing ? "waxing" : "waning"}`) +
     row("Temperature / RH", `${n.temp_c == null ? "–" : cToF(n.temp_c).toFixed(1) + " °F"} / ${f1(n.rh, 0)}%`) +
     (g.fix_rows ? row("GPS fixes", `${g.fix_rows} of ${n.rows} min`) +
       row("Position", `${g.lat.toFixed(6)}, ${g.lon.toFixed(6)}`) +
@@ -819,7 +825,14 @@ async function openNight(date, scroll) {
 }
 
 async function loadTrends() {
-  try { tData = await api(`/api/trends?nights=${$("tNights").value}`); } catch (e) { return; }
+  try { tData = await api(`/api/trends?nights=${$("tNights").value}`); }
+  catch (e) {
+    const why = e.message === "not found (404)"
+      ? "The board is still running the previous version of the app. Press Run in App Lab to restart it."
+      : "Couldn't load trends: " + e.message;
+    $("tTable").tBodies[0].innerHTML = `<tr><td colspan="10" style="color:var(--bad)">${why}</td></tr>`;
+    return;
+  }
   const sel = $("tNight"), keep = sel.value;
   sel.innerHTML = [...tData.nights].reverse().map(n => `<option value="${n.night}">${n.night}</option>`).join("");
   const pick = tData.nights.some(n => n.night === keep) ? keep : (tData.nights.length ? tData.nights[tData.nights.length - 1].night : "");

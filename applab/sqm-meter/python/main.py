@@ -31,7 +31,7 @@ Also started:
   TCP 11111   ASCOM Alpaca ObservingConditions device (see alpaca.py)
   UDP 32227   Alpaca discovery
 """
-import csv, json, math, os, re, statistics, threading, time, uuid
+import csv, json, math, os, re, statistics, threading, time, traceback, uuid
 from collections import deque
 from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -434,7 +434,8 @@ def view_trends(nights):
             if not hit or hit[0] != key:
                 try:
                     hit = [key, trends.summarize(NIGHT_RE.match(name).group(1), path, conv, site)]
-                except (OSError, ValueError):
+                except Exception:                    # one bad file shouldn't hide the rest
+                    traceback.print_exc()
                     continue
                 trend_cache[name] = hit
                 changed = True
@@ -594,6 +595,16 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        try:
+            return self._get()
+        except Exception as e:                      # report instead of dropping the connection
+            traceback.print_exc()
+            try:
+                self._json({"ok": False, "error": f"{type(e).__name__}: {e}"}, 500)
+            except OSError:
+                pass
+
+    def _get(self):
         u = urlparse(self.path)
         p = u.path.rstrip("/") or "/"
         if p == "/":
