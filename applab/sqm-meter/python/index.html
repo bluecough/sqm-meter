@@ -182,8 +182,9 @@
         <button>Save and check</button>
       </form>
       <p class="hint">The ZIP location is used whenever the GPS has no fix: for night boundaries and for
-        twilight and the Moon in Trends. Time comes from GPS when it has a fix, otherwise from NTP; the
-        board clock is used as is while it agrees to within 2 s.</p>
+        twilight and the Moon in Trends. Time is checked against GPS when it has a fix, then NTP, then
+        a web server's clock, then this computer's clock; the board clock is used as is while it
+        agrees to within 2 s.</p>
       <div id="lt-msg"></div>
     </div>
   </section>
@@ -338,12 +339,13 @@ $("night").onclick = () => {
   redrawTrends();
 };
 
+const OLD_APP = "The board is still running the previous version of the app. Press Run in App Lab to restart it.";
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} :
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   let j;
   try { j = await r.json(); }
-  catch (e) { throw new Error(r.status === 404 ? "not found (404)" : `HTTP ${r.status}`); }
+  catch (e) { throw new Error(r.status === 404 ? OLD_APP : `HTTP ${r.status}`); }
   if (j.ok === false) throw new Error(j.error);
   return j;
 }
@@ -435,7 +437,7 @@ function secs(v) {
   return a < 1 ? `${s}${(a * 1000).toFixed(0)} ms` : a < 120 ? `${s}${a.toFixed(1)} s` : a < 7200 ? `${s}${(a / 60).toFixed(1)} min` : `${s}${(a / 3600).toFixed(1)} h`;
 }
 function renderLT(t, l) {
-  if (!t || !l) return;
+  if (!t || !l) { $("locTag").textContent = "restart the app"; $("locTag").className = "tag warn"; return; }
   const u = l.in_use, m = l.manual;
   $("locUse").textContent = !u ? "none yet" : u.source === "zip" && m ? `ZIP ${m.zip} (${m.place})` :
     u.source === "manual" && m && m.place ? `${SRC.manual} (${m.place})` : SRC[u.source];
@@ -932,9 +934,7 @@ async function openNight(date, scroll) {
 async function loadTrends() {
   try { tData = await api(`/api/trends?nights=${$("tNights").value}`); }
   catch (e) {
-    const why = e.message === "not found (404)"
-      ? "The board is still running the previous version of the app. Press Run in App Lab to restart it."
-      : "Couldn't load trends: " + e.message;
+    const why = e.message === OLD_APP ? OLD_APP : "Couldn't load trends: " + e.message;
     $("tTable").tBodies[0].innerHTML = `<tr><td colspan="10" style="color:var(--bad)">${why}</td></tr>`;
     return;
   }
