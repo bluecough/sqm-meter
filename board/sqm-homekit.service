@@ -4,6 +4,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+Environment=PYTHONUNBUFFERED=1
 ExecStart=/opt/sqm-homekit/bin/python /opt/sqm-homekit/sqm-homekit.py
 DynamicUser=yes
 StateDirectory=sqm-homekit

@@ -255,8 +255,28 @@ ssh -t arduino@<board-ip> 'sudo apt-get install -y python3-venv && \
   sudo install -m 755 /tmp/sqm-homekit.py /opt/sqm-homekit/ && \
   sudo install -m 644 /tmp/sqm-homekit.service /etc/systemd/system/ && \
   sudo systemctl daemon-reload && sudo systemctl enable --now sqm-homekit'
+```
+
+**Getting the HomeKit setup code.** The bridge makes its own 8-digit code (like `123-45-678`)
+the first time it starts and keeps it until you reset the pairing. Print it from your computer:
+
+```bash
 ssh -t arduino@<board-ip> 'sudo cat /var/lib/sqm-homekit/setup-code.txt'
 ```
+
+Or show the bridge's log, which has the same code and a QR code you can scan with the Home app
+(make the terminal window wide enough for the QR code to draw properly):
+
+```bash
+ssh -t arduino@<board-ip> 'sudo journalctl -u sqm-homekit --no-pager | grep -A40 "setup code" | tail -45'
+```
+
+If you installed the bridge before this note was added, update its service file first so the
+QR code reaches the log: copy `board/sqm-homekit.service` again as in the install step, then
+`sudo systemctl daemon-reload && sudo systemctl restart sqm-homekit`.
+
+If the file doesn't exist, the bridge isn't running yet. Check why with
+`ssh -t arduino@<board-ip> 'systemctl status sqm-homekit --no-pager; sudo journalctl -u sqm-homekit -n 30 --no-pager'`.
 
 Then on the iPhone: Home app → **+** → **Add Accessory** → **More options…** → **SQM Meter** →
 **Add Anyway** (it isn't Apple-certified) → enter the 8-digit setup code. A home hub (HomePod
