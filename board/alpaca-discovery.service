@@ -1,0 +1,12 @@
+[Unit]
+Description=ASCOM Alpaca discovery responder for the SQM meter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/bin/alpaca-discovery.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

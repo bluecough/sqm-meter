@@ -5,5 +5,6 @@ ports:
   - 5001    # web UI + JSON API
   - 11111   # ASCOM Alpaca (HTTP)
   - 10110   # NMEA over TCP
-  - 32227   # Alpaca discovery (UDP)
 bricks: []
+# Alpaca discovery (udp/32227) is answered outside the container by
+# board/alpaca-discovery.py: Docker doesn't forward UDP broadcasts.

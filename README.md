@@ -126,6 +126,22 @@ ASCOM Chooser → **Alpaca → Enable Discovery → Discover Now**, pick **SQM M
 create the driver. If discovery finds nothing, use **Alpaca → Create Alpaca Driver (Admin)**
 and enter the board's IP, port 11111, device 0 under Properties. Give the board a fixed IP.
 
+### Alpaca discovery
+
+App Lab runs the app in a Docker container, and Docker doesn't forward UDP broadcasts, so ASCOM's
+**Discover Now** can't reach the app directly. A small responder runs on the board itself instead.
+Install it once, from your computer:
+
+```bash
+scp board/alpaca-discovery.py board/alpaca-discovery.service arduino@<board>.local:/tmp/
+ssh -t arduino@<board>.local 'sudo install -m 755 /tmp/alpaca-discovery.py /usr/local/bin/ && \
+  sudo install -m 644 /tmp/alpaca-discovery.service /etc/systemd/system/ && \
+  sudo systemctl daemon-reload && sudo systemctl enable --now alpaca-discovery'
+```
+
+Check it with `systemctl status alpaca-discovery`. It starts on every boot. Without it, add the
+device manually: **Alpaca → Create Alpaca Driver (Admin)**, then the board's IP, port 11111, device 0.
+
 ### GPS on the PC (virtual COM port)
 
 ASCOM has no GPS device type, so the position is not part of the Alpaca device. Instead, the
