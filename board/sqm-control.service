@@ -1,0 +1,12 @@
+[Unit]
+Description=SQM meter restart helper (web page Restart menu)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/bin/sqm-control.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -20,8 +20,19 @@
            border-bottom: 1px solid var(--line); flex-wrap: wrap; }
   header h1 { font-size: 17px; margin: 0; font-weight: 600; letter-spacing: .02em; }
   .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--dim); }
-  .dot.ok { background: var(--good); } .dot.stale { background: var(--warn); }
+  .dot.ok { background: var(--good); } .dot.stale { background: var(--warn); } .dot.bad { background: var(--bad); }
   header .sp { flex: 1; }
+  .sys { position: relative; }
+  #sysBtn { display: inline-flex; align-items: center; gap: 6px; }
+  .sysmenu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: min(330px, calc(100vw - 32px));
+             background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px;
+             box-shadow: 0 8px 28px rgba(0,0,0,.35); }
+  .sysmenu .kv { margin: 0 0 10px; font-size: 13px; }
+  .sysacts { display: grid; gap: 6px; } .sysacts button { width: 100%; text-align: left; }
+  .sysmsg { font-size: 12px; color: var(--dim); margin: 8px 0 0; white-space: pre-wrap; max-height: 160px; overflow: auto; }
+  .sysmsg.err { color: var(--bad); }
+  .banner { margin: 0 16px; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--accent);
+            background: var(--panel); font-size: 14px; }
   button, input, select { font: inherit; color: var(--text); background: var(--panel);
            border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
   button { cursor: pointer; } button:hover { border-color: var(--accent); }
@@ -105,7 +116,21 @@
   <span id="svc" class="tag" title="Point ASCOM / NMEA clients here">–</span>
   <a href="/csv" title="Tonight's log">CSV log</a>
   <button id="night" title="Red-only display to keep your night vision">Night mode</button>
+  <div class="sys">
+    <button id="sysBtn" aria-haspopup="true" aria-expanded="false" title="Restart the app or the board's helper services">
+      <span id="sysDot" class="dot"></span> Restart ▾</button>
+    <div id="sysMenu" class="sysmenu" hidden>
+      <dl class="kv" id="sysState"><dt>Board helper</dt><dd>checking…</dd></dl>
+      <div class="sysacts">
+        <button data-act="/restart/app" data-label="Restart app">Restart app</button>
+        <button data-act="/restart/services" data-label="Restart helper services">Restart helper services</button>
+        <button data-act="/reboot" data-label="Reboot board" class="danger">Reboot board</button>
+      </div>
+      <p id="sysMsg" class="sysmsg"></p>
+    </div>
+  </div>
 </header>
+<div id="sysBanner" class="banner" hidden></div>
 
 <main>
   <section class="cards">
@@ -429,6 +454,91 @@ async function refresh() {
     $("dot").className = "dot"; $("updated").textContent = "server unreachable";
   }
 }
+
+// ---------------------------------------------------------------- restart menu (board helper on :5002)
+const CTL = `${location.protocol}//${location.hostname}:5002`;
+const UNIT_NAME = { "alpaca-discovery": "Alpaca discovery", "sqm-homekit": "Apple Home bridge" };
+let ctlUp = null, ctlBusy = false;
+async function ctl(path, post) {
+  const r = await fetch(CTL + path, post ? { method: "POST", headers: { "X-SQM-Action": "1" } } : { cache: "no-store" });
+  const j = await r.json();
+  if (!r.ok || j.ok === false) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+function sysMsg(t, err) { const m = $("sysMsg"); m.textContent = t; m.className = "sysmsg" + (err ? " err" : ""); }
+function showBanner(t) { const b = $("sysBanner"); b.textContent = t; b.hidden = !t; }
+async function loadSys() {
+  let s;
+  try { s = await ctl("/status"); ctlUp = true; }
+  catch (e) {
+    ctlUp = false;
+    $("sysState").innerHTML = `<dt>Board helper</dt><dd>not installed</dd>`;
+    sysMsg("Restarting from here needs the small helper on the board: see “Restart from the web page” in the README. Until then, use Stop and Run in App Lab.");
+    $("sysDot").className = "dot";
+    document.querySelectorAll(".sysacts button").forEach(b => b.disabled = true);
+    return null;
+  }
+  const good = v => v === "running" || v === "active";
+  const rows = [["App", s.app], ...Object.entries(s.services).map(([u, v]) => [UNIT_NAME[u] || u, v])];
+  $("sysState").innerHTML = rows.map(([k, v]) =>
+    `<dt>${k}</dt><dd style="color:var(${good(v) ? "--good" : v === "not installed" ? "--dim" : "--bad"})">${v}</dd>`).join("");
+  const bad = rows.some(([, v]) => !good(v) && v !== "not installed");
+  $("sysDot").className = "dot " + (bad ? "bad" : "ok");
+  document.querySelectorAll(".sysacts button").forEach(b => b.disabled = s.job.state === "running");
+  if (s.job.state === "failed") sysMsg(`${s.job.action} failed:\n${s.job.output}`, true);
+  else if (s.job.state === "running") sysMsg(`${s.job.action}: working…`);
+  return s;
+}
+$("sysBtn").onclick = e => {
+  e.stopPropagation();
+  const m = $("sysMenu"), open = m.hidden;
+  m.hidden = !open; $("sysBtn").setAttribute("aria-expanded", String(open));
+  if (open) {
+    const narrow = window.innerWidth < 640, r = $("sysBtn").getBoundingClientRect();
+    Object.assign(m.style, narrow ? { position: "fixed", left: "16px", right: "16px", width: "auto", top: `${r.bottom + 6}px` }
+                                  : { position: "", left: "", right: "", width: "", top: "" });
+    loadSys();
+  }
+};
+document.addEventListener("click", e => { if (!e.target.closest(".sys")) { $("sysMenu").hidden = true; $("sysBtn").setAttribute("aria-expanded", "false"); } });
+document.querySelectorAll(".sysacts button").forEach(b => b.onclick = () =>
+  arm(b, b.dataset.label, b.dataset.act === "/reboot" ? "Click again to reboot" : "Click again to confirm", () => runSys(b.dataset.act)));
+async function waitFor(test, timeoutS) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutS * 1000) {
+    await new Promise(r => setTimeout(r, 2500));
+    try { if (await test()) return true; } catch (e) {}
+  }
+  return false;
+}
+async function runSys(act) {
+  if (ctlBusy) return;
+  ctlBusy = true; sysMsg("");
+  try {
+    const before = await ctl("/status");
+    await ctl(act, true);
+    $("sysMenu").hidden = true;
+    if (act === "/reboot") {
+      showBanner("Rebooting the board. This takes about a minute; the page reloads when it's back.");
+      await new Promise(r => setTimeout(r, 8000));
+      const ok = await waitFor(async () => (await fetch("/api/time", { cache: "no-store" })).ok, 300);
+      if (ok) location.reload(); else showBanner("The board hasn't come back after 5 minutes. Check its power and Wi-Fi.");
+    } else if (act === "/restart/app") {
+      showBanner("Restarting the app. The page reloads when it's back (usually under a minute).");
+      const ok = await waitFor(async () => { const s = await ctl("/status"); if (s.job.state === "failed") throw new Error("failed"); return s.job.state === "done"; }, 180);
+      if (ok) location.reload();
+      else { showBanner(""); $("sysMenu").hidden = false; await loadSys(); }
+    } else {
+      showBanner("Restarting the helper services…");
+      await waitFor(async () => (await ctl("/status")).job.state !== "running", 60);
+      showBanner(""); $("sysMenu").hidden = false;
+      const s = await loadSys();
+      if (s && s.job.state === "done") sysMsg("Helper services restarted.");
+    }
+  } catch (e) { sysMsg(e.message, true); $("sysMenu").hidden = false; }
+  ctlBusy = false;
+}
+loadSys(); setInterval(() => { if (!ctlBusy) loadSys(); }, 60000);
 
 // ---------------------------------------------------------------- location and time
 const SRC = { gps: "GPS fix", zip: "ZIP code", manual: "entered coordinates", last_gps: "last GPS position" };

@@ -206,6 +206,28 @@ also returns the position as JSON for scripts.
 **Alternatives**: com0com with com2tcp/hub4com (open source) can do the same bridging, and
 GPSGate can split one GPS across several virtual ports.
 
+## Restart from the web page
+
+The **Restart ▾** menu at the top right of the web page shows whether the app and the helper
+services are running, and can **Restart app**, **Restart helper services** (Alpaca discovery
+and the Apple Home bridge) or **Reboot board**. Each asks for a second click, and the page
+reloads itself when the board is back.
+
+The app can't restart itself from inside its App Lab container, so a small helper on the
+board's Linux side does it (port 5002). It runs only those fixed actions; browsers can call it
+only from the meter's own page. Install once:
+
+```bash
+scp board/sqm-control.py board/sqm-control.service arduino@<board-ip>:/tmp/
+ssh -t arduino@<board-ip> 'sudo install -m 755 /tmp/sqm-control.py /usr/local/bin/ && \
+  sudo install -m 644 /tmp/sqm-control.service /etc/systemd/system/ && \
+  sudo systemctl daemon-reload && sudo systemctl enable --now sqm-control'
+```
+
+Check it with `curl http://<board-ip>:5002/status`. Restart app runs
+`arduino-app-cli app stop user:sqm-meter` then `app start` as the `arduino` user; if that fails,
+the menu shows the command's output.
+
 ## Apple Home and Siri
 
 ### Apple Home (HomeKit)
