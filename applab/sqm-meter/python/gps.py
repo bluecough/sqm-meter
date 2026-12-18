@@ -1,7 +1,8 @@
 """NEO-7M NMEA handling: parse position/fix data and re-serve the raw stream
 over TCP (NMEA-over-TCP, port 10110 by convention) so PC software can use it
 as a GPS, e.g. through a virtual COM port."""
-import socket, threading, time
+import socket, statistics, threading, time
+from collections import deque
 from datetime import datetime, timezone
 
 
@@ -63,6 +64,7 @@ class GPS:
         self.bad = 0
         self.clients = []
         self.clients_lock = threading.Lock()
+        self.time_samples = deque(maxlen=120)   # (system time, GPS time - system time)
 
     # ------------------------------------------------------------ bridge handler
     def feed(self, line):
@@ -89,6 +91,9 @@ class GPS:
                         dd, mo, yy = int(f[9][0:2]), int(f[9][2:4]), 2000 + int(f[9][4:6])
                         self.s["utc"] = datetime(yy, mo, dd, hh, mm, int(ss), tzinfo=timezone.utc)
                         self.s["utc_rx"] = now
+                        if f[2] == "A":       # time is only trustworthy with a valid fix
+                            t = self.s["utc"].timestamp() + (ss - int(ss))
+                            self.time_samples.append((now, t - now))
                 elif kind == "GGA" and len(f) >= 12:
                     q = _i(f[6]) or 0
                     self.s.update(quality=q, sats_used=_i(f[7]), hdop=_f(f[8]))
@@ -104,6 +109,14 @@ class GPS:
                 self.bad += 1
 
     # ------------------------------------------------------------ views
+    def time_offset(self, window_s=120):
+        """GPS time minus system time (median of recent fixes), or None without valid GPS time.
+        NMEA arrives a little after the second it describes, so this reads ~0.1-0.3 s low."""
+        now = time.time()
+        with self.lock:
+            v = [o for t, o in self.time_samples if now - t < window_s]
+        return statistics.median(v) if len(v) >= 3 else None
+
     def view(self):
         with self.lock:
             s = dict(self.s)

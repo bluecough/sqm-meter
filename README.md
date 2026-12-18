@@ -19,6 +19,7 @@ applab/sqm-meter/        the Arduino App Lab app — copy this folder to the boa
     ├── alpaca.py
     ├── gps.py
     ├── trends.py        night summaries, Sun and Moon positions
+    ├── timesrc.py       clock check: GPS time first, NTP as the backup
     └── index.html
 cad/
 ├── sqm_case.py          parametric enclosure (generates every STL)
@@ -230,6 +231,30 @@ deleted the same way. The same actions are available over HTTP:
 ```bash
 curl -X POST -H "Content-Type: application/json" -d '{"date":"2026-12-01","dry_run":true}' http://<board-ip>:5001/api/logs/delete_older
 curl -X POST -H "Content-Type: application/json" -d '{"date":"2026-12-01","dry_run":false}' http://<board-ip>:5001/api/logs/delete_older
+```
+
+## Location and time without GPS
+
+The **Location and time** card on the web page sets the fallbacks used when the GPS has no fix
+(indoors, antenna unplugged, cold start):
+
+- **Location:** enter a US ZIP code and press **Look up and use**. The board looks it up
+  (zippopotam.us, free, no account) and stores the coordinates. If the lookup fails, or you're
+  outside the US, open **Enter latitude and longitude instead**. Order of use: a live GPS fix,
+  then the ZIP / entered location, then the last GPS position seen. It sets where each night's
+  log file starts and drives twilight and Moon times in Trends.
+- **Time:** the board has no battery-backed clock, so it can be wrong after booting without
+  network. The app checks its clock against GPS time when there is a fix, and against an NTP
+  server (default `pool.ntp.org`) when there isn't; NTP is checked every 15 minutes. While the
+  board clock agrees to within 2 s it is used as is; otherwise the measured offset is added to
+  every timestamp (logs, history, Alpaca). Leave the NTP server blank to turn NTP off.
+
+Same from the command line:
+
+```bash
+curl -X POST -H "Content-Type: application/json" -d '{"zip":"10001"}' http://<board-ip>:5001/api/location/zip
+curl -X POST -H "Content-Type: application/json" -d '{"server":"pool.ntp.org"}' http://<board-ip>:5001/api/time/ntp
+curl http://<board-ip>:5001/api/time
 ```
 
 ## Trends

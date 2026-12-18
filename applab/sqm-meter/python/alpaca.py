@@ -19,6 +19,8 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
+now = time.time          # replaced by start(clock=...) with the GPS/NTP-checked clock
+
 # Alpaca / ASCOM error numbers
 OK = 0
 NOT_IMPLEMENTED = 0x400
@@ -108,8 +110,8 @@ class Device:
                     out.append({"Name": nm, "Value": v})
             times = [vals[k][1] for k in IMPLEMENTED if k in vals and vals[k][1]]
             if times:
-                out.append({"Name": "TimeSinceLastUpdate", "Value": round(time.time() - max(times), 2)})
-            out.append({"Name": "TimeStamp", "Value": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]})
+                out.append({"Name": "TimeSinceLastUpdate", "Value": round(now() - max(times), 2)})
+            out.append({"Name": "TimeStamp", "Value": datetime.fromtimestamp(now(), timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]})
             return out
         if m == "averageperiod":
             self._need_connected()
@@ -141,7 +143,7 @@ class Device:
                 raise AlpacaError(INVALID_VALUE, f"Unknown sensor name '{s}'")
             if not times:
                 raise AlpacaError(INVALID_OPERATION, "No reading available yet")
-            return round(time.time() - max(times), 2)
+            return round(now() - max(times), 2)
         raise BadRequest(f"Unknown member '{member}'")
 
     def put(self, member, p):
@@ -190,7 +192,10 @@ class Device:
         raise BadRequest(f"Unknown member '{member}'")
 
 
-def start(provider, port=11111, discovery_port=32227, ui_port=5001, id_file=None):
+def start(provider, port=11111, discovery_port=32227, ui_port=5001, id_file=None, clock=None):
+    global now
+    if clock:
+        now = clock
     uid = None
     if id_file:
         try:

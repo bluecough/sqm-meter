@@ -25,6 +25,12 @@ calibration (zero point, offset, dark), keeps history, logs CSV, and serves:
   POST /api/logs/delete           {"names": ["sqm_2026-12-01.csv", ...]}
   POST /api/logs/delete_older     {"date": "2026-12-01", "dry_run": true}  files older than the date
   POST /api/logs/retention        {"days": 365}   0 = keep forever
+  GET  /api/time                  clock status: GPS / NTP offsets, correction in use
+  POST /api/time/ntp              {"server": "pool.ntp.org"}  set server ('' = off) and check now
+  GET  /api/location              location in use (GPS fix, ZIP / manual, or last GPS)
+  POST /api/location/zip          {"zip": "10001"}   look up and use when the GPS has no fix
+  POST /api/location/manual       {"lat": 40.75, "lon": -73.99, "place": "back yard"}
+  POST /api/location/clear
 
 Also started:
   TCP 10110   raw NMEA stream from the GPS (NMEA-over-TCP) for PC software
@@ -36,11 +42,13 @@ from collections import deque
 from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
+import urllib.request, urllib.error
 
 from arduino.app_utils import App, Bridge
 
 import alpaca
 import trends
+import timesrc
 from gps import GPS
 
 PORT = int(os.environ.get("SQM_PORT", "5001"))
@@ -67,6 +75,11 @@ LOG_FIELDS = ["utc", "readings", "mpsas", "mpsas_uncal", "err", "raw_norm", "cou
 
 lock = threading.Lock()
 gps = GPS()
+CLOCK = None                          # set up once settings are loaded (needs the NTP server name)
+
+def wallclock():
+    """Current time: the system clock, corrected from GPS (or NTP as the backup) when it is off."""
+    return CLOCK.now() if CLOCK else time.time()
 tsl = {}                             # latest frame
 env = {}                             # latest environment
 sqm = {}                             # latest completed SQM reading
@@ -77,12 +90,17 @@ acc = {"m": None}                    # readings of the minute being averaged
 
 
 # ---------------------------------------------------------------- settings + log files
+SETTING_DEFAULTS = {"retention_days": 0,
+                    "latitude": None, "longitude": None,            # last GPS position
+                    "manual": None,                                  # {zip, place, lat, lon} fallback
+                    "ntp_server": "pool.ntp.org"}
+
 def load_settings():
     try:
         with open(SETTINGS_FILE) as f:
-            return {"retention_days": 0, "latitude": None, "longitude": None, **json.load(f)}
+            return {**SETTING_DEFAULTS, **json.load(f)}
     except (OSError, ValueError):
-        return {"retention_days": 0, "latitude": None, "longitude": None}
+        return dict(SETTING_DEFAULTS)
 
 def save_settings():
     tmp = SETTINGS_FILE + ".tmp"
@@ -91,14 +109,59 @@ def save_settings():
     os.replace(tmp, SETTINGS_FILE)
 
 settings = load_settings()
+CLOCK = timesrc.Clock(gps, lambda: settings.get("ntp_server", ""))
+
+
+# ---------------------------------------------------------------- location
+def current_site():
+    """(lat, lon, source): a live GPS fix first, then the ZIP / manual location, then the last
+    GPS position seen. None when there is nothing yet."""
+    g = gps.view()
+    if g.get("fix") and g.get("latitude") is not None and g.get("longitude") is not None:
+        return g["latitude"], g["longitude"], "gps"
+    m = settings.get("manual")
+    if m and m.get("lat") is not None:
+        return m["lat"], m["lon"], "zip" if m.get("zip") else "manual"
+    if settings.get("latitude") is not None and settings.get("longitude") is not None:
+        return settings["latitude"], settings["longitude"], "last_gps"
+    return None
+
+def site_view():
+    s = current_site()
+    return {"in_use": {"lat": s[0], "lon": s[1], "source": s[2]} if s else None,
+            "manual": settings.get("manual"),
+            "last_gps": {"lat": settings.get("latitude"), "lon": settings.get("longitude")}
+                        if settings.get("latitude") is not None else None}
+
+def zip_lookup(z):
+    """US ZIP code -> place and centre coordinates (zippopotam.us, free, no key)."""
+    z = str(z).strip()
+    if not re.fullmatch(r"\d{5}", z):
+        raise ValueError("enter a 5-digit US ZIP code")
+    last = None
+    for base in ("https://api.zippopotam.us/us/", "http://api.zippopotam.us/us/"):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(base + z, headers={"User-Agent": "sqm-meter"}),
+                                        timeout=6) as r:
+                d = json.load(r)
+            p = d["places"][0]
+            return {"zip": z, "place": f'{p["place name"]}, {p["state abbreviation"]}',
+                    "lat": round(float(p["latitude"]), 4), "lon": round(float(p["longitude"]), 4)}
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                raise ValueError(f"ZIP code {z} not found")
+            last = e
+        except (urllib.error.URLError, OSError, KeyError, IndexError, ValueError) as e:
+            last = e
+    raise ValueError(f"couldn't look up the ZIP code ({last}); enter latitude and longitude instead")
 NIGHT_RE = re.compile(r"^sqm_(\d{4}-\d{2}-\d{2})\.csv$")
 LEGACY_RE = re.compile(r"^sqm_log[\w.-]*\.csv$")
 
 def night_of(ts):
     """Date of the evening a night starts. Nights run local noon to noon: local solar
     time from the GPS longitude when known, otherwise the board's own time zone."""
-    lon = settings.get("longitude")
-    off = lon / 15.0 * 3600 if lon is not None else time.localtime(ts).tm_gmtoff
+    site = current_site()
+    off = site[1] / 15.0 * 3600 if site else time.localtime(ts).tm_gmtoff
     return datetime.fromtimestamp(ts + off - 12 * 3600, timezone.utc).date()
 
 def night_file(ts):
@@ -114,7 +177,7 @@ def log_path(name):
 
 def list_logs():
     out = []
-    current = os.path.basename(night_file(time.time()))
+    current = os.path.basename(night_file(wallclock()))
     entries = [(n, LOG_DIR) for n in os.listdir(LOG_DIR) if NIGHT_RE.match(n)]
     entries += [(n, DATA) for n in os.listdir(DATA) if LEGACY_RE.match(n)]
     for n, d in entries:
@@ -154,7 +217,7 @@ def older_than(date_str):
 def apply_retention():
     days = int(settings.get("retention_days") or 0)
     if days > 0:
-        cutoff = (night_of(time.time()) - timedelta(days=days)).isoformat()
+        cutoff = (night_of(wallclock()) - timedelta(days=days)).isoformat()
         delete_logs([f["name"] for f in list_logs() if f["date"] < cutoff])
 
 
@@ -228,7 +291,7 @@ def dew_point(t, rh):
     return c * g / (b - g)
 
 def utc(ts=None):
-    return datetime.fromtimestamp(ts or time.time(), timezone.utc).isoformat(timespec="seconds")
+    return datetime.fromtimestamp(ts or wallclock(), timezone.utc).isoformat(timespec="seconds")
 
 def r(x, n):
     return round(x, n) if x is not None else None
@@ -238,10 +301,10 @@ def r(x, n):
 def on_tsl_frame(full, ir, gain_idx, saturated, ok):
     with lock:
         tsl.update(full=full, ir=ir, gain_idx=gain_idx, saturated=bool(saturated),
-                   ok=bool(ok), t=time.time())
+                   ok=bool(ok), t=wallclock())
 
 def on_env_update(temp_c, rh, ok):
-    now = time.time()
+    now = wallclock()
     with lock:
         env.update(temp_c=temp_c, rh=rh, ok=bool(ok), t=now)
         if ok:
@@ -318,7 +381,7 @@ def roll_minute(now):
 def on_sqm_update(counts, samples, gain_idx):
     if samples <= 0:
         return
-    now = time.time()
+    now = wallclock()
     rn = raw_norm(counts, samples, gain_idx)
     with lock:
         sqm.update(counts=counts, samples=samples, gain_idx=gain_idx, raw_norm=rn, t=now)
@@ -340,7 +403,7 @@ def _num(v):
 
 def seed_history():
     """After a restart, refill the history chart (SQM and temperature) from the logs."""
-    since = time.time() - HIST_S
+    since = wallclock() - HIST_S
     sq, en = {}, {}
     for name in sorted(n for n in os.listdir(LOG_DIR) if NIGHT_RE.match(n))[-4:]:
         try:
@@ -415,18 +478,18 @@ def housekeeping():
     while True:
         time.sleep(15)
         with lock:
-            if acc.get("m") is not None and acc["m"] < int(time.time() // 60):
+            if acc.get("m") is not None and acc["m"] < int(wallclock() // 60):
                 flush_minute()
-            if time.time() - last_ret > 3600:
+            if wallclock() - last_ret > 3600:
                 apply_retention()
-                last_ret = time.time()
+                last_ret = wallclock()
 
 
 # ---------------------------------------------------------------- API views (call with lock held)
 def view_sqm():
     if not sqm:
         return {"available": False}
-    age = time.time() - sqm["t"]
+    age = wallclock() - sqm["t"]
     m = to_mpsas(sqm["raw_norm"])
     return {"available": True, "stale": age > STALE_S, "age_s": round(age, 1),
             "utc": utc(sqm["t"]), "mpsas": r(m, 2), "mpsas_uncal": r(uncal_mpsas(sqm["raw_norm"]), 2),
@@ -440,7 +503,7 @@ def view_sqm():
 def view_tsl():
     if not tsl:
         return {"available": False}
-    age = time.time() - tsl["t"]
+    age = wallclock() - tsl["t"]
     g = tsl["gain_idx"]
     return {"available": True, "ok": tsl["ok"], "stale": age > 5, "age_s": round(age, 1),
             "full": tsl["full"], "ir": tsl["ir"], "visible": max(tsl["full"] - tsl["ir"], 0),
@@ -451,7 +514,7 @@ def view_tsl():
 def view_env():
     if not env:
         return {"available": False}
-    age = time.time() - env["t"]
+    age = wallclock() - env["t"]
     ok = env["ok"]
     t, rh = env["temp_c"], env["rh"]
     td = dew_point(t, rh) if ok and rh > 0 else None
@@ -463,7 +526,7 @@ def view_env():
             "dew_risk": (t - td) < 2.5 if td is not None else None}
 
 def view_history(hours):
-    since = time.time() - hours * 3600
+    since = wallclock() - hours * 3600
     rows = list(chart_hist)
     if acc.get("m") is not None and acc["n"]:
         rows.append((acc["m"] * 60 + 30, acc["rn"] / acc["n"]))   # the minute in progress
@@ -487,7 +550,8 @@ except (OSError, ValueError):
 def trend_inputs():
     with lock:
         c = (cal["zero_point"], round(current_offset(), 4), cal["dark_norm"])
-        site = (settings.get("latitude"), settings.get("longitude"))
+        s = current_site()
+        site = (s[0], s[1]) if s else (None, None)
     zp, off, dark = c
     def conv(rn):
         v = rn - dark
@@ -546,7 +610,7 @@ def view_night(date):
 
 # ---------------------------------------------------------------- calibration actions (lock held)
 def window(minutes):
-    since = time.time() - minutes * 60
+    since = wallclock() - minutes * 60
     return [x for x in sqm_hist if x[0] >= since]
 
 def act_reference(body):
@@ -638,6 +702,43 @@ def act_logs_retention(body):
     apply_retention()
     return {"retention_days": days}
 
+def act_zip(body):
+    m = zip_lookup(body.get("zip", ""))          # network: outside the main lock
+    with lock:
+        settings["manual"] = m
+        save_settings()
+    return site_view()
+
+def act_manual(body):
+    lat, lon = float(body["lat"]), float(body["lon"])
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise ValueError("latitude must be -90..90 and longitude -180..180")
+    with lock:
+        settings["manual"] = {"zip": None, "place": str(body.get("place") or "")[:60] or None,
+                              "lat": round(lat, 5), "lon": round(lon, 5)}
+        save_settings()
+    return site_view()
+
+def act_location_clear(_):
+    with lock:
+        settings["manual"] = None
+        save_settings()
+    return site_view()
+
+def act_ntp(body):
+    if "server" in body:
+        srv = str(body["server"]).strip()
+        if srv and not re.fullmatch(r"[A-Za-z0-9.-]{1,253}", srv):
+            raise ValueError("NTP server should be a host name like pool.ntp.org (blank turns NTP off)")
+        with lock:
+            settings["ntp_server"] = srv
+            save_settings()
+    CLOCK.check_ntp()                              # network: outside the main lock
+    return CLOCK.status()
+
+NOLOCK = {"/api/location/zip": act_zip, "/api/location/manual": act_manual,
+          "/api/location/clear": act_location_clear, "/api/time/ntp": act_ntp}
+
 ACTIONS = {"/api/calibration/reference": act_reference,
            "/api/logs/delete": act_logs_delete,
            "/api/logs/delete_older": act_logs_older,
@@ -688,6 +789,10 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/":
             with open(INDEX, "rb") as f:
                 return self._send(200, "text/html; charset=utf-8", f.read())
+        if p == "/api/time":
+            return self._json(CLOCK.status())
+        if p == "/api/location":
+            return self._json(site_view())
         if p == "/api/trends":
             n = int(parse_qs(u.query).get("nights", ["30"])[0])
             return self._json(view_trends(max(0, n)))
@@ -701,6 +806,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"sqm": view_sqm(), "tsl2591": view_tsl(),
                                    "environment": view_env(), "gps": gps.view(),
                                    "calibration": cal_summary(), "utc": utc(),
+                                   "time": CLOCK.status(), "location": site_view(),
                                    "services": {"alpaca_port": ALPACA_PORT, "nmea_tcp_port": NMEA_PORT}})
             if p == "/api/gps":
                 return self._json(gps.view())
@@ -719,9 +825,9 @@ class Handler(BaseHTTPRequestHandler):
                 files = list_logs()
                 return self._json({"files": files, "total_bytes": sum(f["bytes"] for f in files),
                                    "retention_days": settings.get("retention_days", 0),
-                                   "tonight": night_of(time.time()).isoformat()})
+                                   "tonight": night_of(wallclock()).isoformat()})
             if p == "/csv" or p.startswith("/logs/"):
-                name = os.path.basename(night_file(time.time())) if p == "/csv" else p[len("/logs/"):]
+                name = os.path.basename(night_file(wallclock())) if p == "/csv" else p[len("/logs/"):]
                 path = log_path(name)
                 if not path or not os.path.exists(path):
                     return self._send(404, "text/plain", "no such log\n")
@@ -737,12 +843,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         p = urlparse(self.path).path.rstrip("/")
-        fn = ACTIONS.get(p)
+        fn = ACTIONS.get(p) or NOLOCK.get(p)
         if not fn:
             return self._send(404, "text/plain", "not found\n")
         try:
             n = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(n) or b"{}") if n else {}
+            if p in NOLOCK:
+                return self._json({"ok": True, "result": fn(body)})
             with lock:
                 return self._json({"ok": True, "result": fn(body)})
         except (KeyError, ValueError, TypeError) as e:
@@ -756,22 +864,24 @@ def alpaca_values():
     """Sensor values for the Alpaca device: name -> (value or None, unix time)."""
     with lock:
         out = {}
-        if env.get("ok") and time.time() - env["t"] < STALE_S:
+        if env.get("ok") and wallclock() - env["t"] < STALE_S:
             t, rh = env["temp_c"], env["rh"]
             out["temperature"] = (round(t, 2), env["t"])
             out["humidity"] = (round(rh, 1), env["t"])
             if rh > 0:
                 out["dewpoint"] = (round(dew_point(t, rh), 2), env["t"])
-        if sqm and time.time() - sqm["t"] < STALE_S:
+        if sqm and wallclock() - sqm["t"] < STALE_S:
             m = to_mpsas(sqm["raw_norm"])
             if m is not None:
                 out["skyquality"] = (round(m, 2), sqm["t"])
-        if tsl and tsl.get("ok") and not tsl["saturated"] and time.time() - tsl["t"] < 10:
+        if tsl and tsl.get("ok") and not tsl["saturated"] and wallclock() - tsl["t"] < 10:
             out["skybrightness"] = (round(lux(tsl["full"], tsl["ir"], tsl["gain_idx"]), 6), tsl["t"])
         out["sqm_view"] = view_sqm()
-    out["gps_view"] = gps.view()
+    out["gps_view"] = {**gps.view(), "site": site_view()["in_use"], "time_source": CLOCK.source,
+                       "time_correction_s": round(CLOCK.applied, 3)}
     return {k: v for k, v in out.items()}
 
+CLOCK.start()
 seed_history()
 threading.Thread(target=housekeeping, daemon=True).start()
 Bridge.provide("nmea", gps.feed)
@@ -781,6 +891,6 @@ Bridge.provide("sqm_update", on_sqm_update)
 server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 gps.serve_tcp(NMEA_PORT)
-alpaca.start(alpaca_values, port=ALPACA_PORT, ui_port=PORT, id_file=os.path.join(DATA, "alpaca_id.txt"))
+alpaca.start(alpaca_values, port=ALPACA_PORT, ui_port=PORT, id_file=os.path.join(DATA, "alpaca_id.txt"), clock=wallclock)
 print(f"SQM web UI :{PORT}  Alpaca :{ALPACA_PORT} (discovery udp/32227)  NMEA tcp :{NMEA_PORT}  data in {DATA}")
 App.run()

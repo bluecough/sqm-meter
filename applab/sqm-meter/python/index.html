@@ -68,6 +68,11 @@
   .legend i.bar { border-radius: 2px; background: var(--dim); opacity: .35; }
   .legend i.band { border-radius: 2px; width: 14px; }
   .legend i.tw { background: var(--dim); opacity: .22; } .legend i.mo { background: var(--chart2); opacity: .16; }
+  .lt form { margin-top: 10px; } .lt label { color: var(--dim); font-size: 13px; display: flex; gap: 6px; align-items: center; }
+  .lt details { margin-top: 8px; font-size: 13px; color: var(--dim); } .lt summary { cursor: pointer; }
+  .lt .hint { color: var(--dim); font-size: 12px; margin: 10px 0 0; }
+  #lt-msg { min-height: 1.2em; font-size: 13px; margin-top: 6px; }
+  #lt-msg.err { color: var(--bad); } #lt-msg.ok { color: var(--good); }
   .tablewrap.scroll { max-height: 330px; overflow-y: auto; margin-top: 14px; }
   .tablewrap.scroll thead th { position: sticky; top: 0; background: var(--panel); }
   .pair { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
@@ -149,6 +154,36 @@
         <dt>GPS time (UTC)</dt><dd id="gpsutc">–</dd>
         <dt>NMEA clients</dt><dd id="nmeac">–</dd>
       </dl>
+    </div>
+    <div class="card lt">
+      <h2>Location and time <span id="locTag" class="tag">–</span></h2>
+      <dl class="kv">
+        <dt>Location in use</dt><dd id="locUse">–</dd>
+        <dt>Coordinates</dt><dd id="locXY">–</dd>
+        <dt>Clock</dt><dd id="clkUse">–</dd>
+        <dt>GPS time vs board clock</dt><dd id="clkGps">–</dd>
+        <dt>NTP vs board clock</dt><dd id="clkNtp">–</dd>
+      </dl>
+      <form id="fZip" class="row">
+        <label>ZIP code <input name="zip" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="10001" style="width:7em" required></label>
+        <button class="primary">Look up and use</button>
+        <button type="button" id="locClear" class="danger">Clear</button>
+      </form>
+      <details><summary>Enter latitude and longitude instead</summary>
+        <form id="fLL" class="row">
+          <label>Lat <input name="lat" type="number" step="0.0001" min="-90" max="90" style="width:7.5em" required></label>
+          <label>Lon <input name="lon" type="number" step="0.0001" min="-180" max="180" style="width:8em" required></label>
+          <button>Use</button>
+        </form>
+      </details>
+      <form id="fNtp" class="row">
+        <label>NTP server <input name="server" placeholder="pool.ntp.org" style="width:12em"></label>
+        <button>Save and check</button>
+      </form>
+      <p class="hint">The ZIP location is used whenever the GPS has no fix: for night boundaries and for
+        twilight and the Moon in Trends. Time comes from GPS when it has a fix, otherwise from NTP; the
+        board clock is used as is while it agrees to within 2 s.</p>
+      <div id="lt-msg"></div>
     </div>
   </section>
 
@@ -382,12 +417,68 @@ async function refresh() {
     $("nmeac").textContent = g.available ? g.nmea_clients : "–";
     $("gpsTag").textContent = !g.available ? "no data" : g.fix ? `${g.fix_type} fix` : "searching";
     $("gpsTag").className = "tag " + (g.fix ? "good" : "warn");
+    renderLT(d.time, d.location);
     if (d.services) $("svc").textContent = `Alpaca :${d.services.alpaca_port} · NMEA tcp :${d.services.nmea_tcp_port}`;
     renderCal(d.calibration);
   } catch (err) {
     $("dot").className = "dot"; $("updated").textContent = "server unreachable";
   }
 }
+
+// ---------------------------------------------------------------- location and time
+const SRC = { gps: "GPS fix", zip: "ZIP code", manual: "entered coordinates", last_gps: "last GPS position" };
+function ltMsg(t, ok) { const m = $("lt-msg"); m.textContent = t; m.className = ok ? "ok" : "err"; }
+function secs(v) {
+  if (v == null) return "–";
+  const a = Math.abs(v), s = v >= 0 ? "+" : "−";
+  return a < 1 ? `${s}${(a * 1000).toFixed(0)} ms` : a < 120 ? `${s}${a.toFixed(1)} s` : a < 7200 ? `${s}${(a / 60).toFixed(1)} min` : `${s}${(a / 3600).toFixed(1)} h`;
+}
+function renderLT(t, l) {
+  if (!t || !l) return;
+  const u = l.in_use, m = l.manual;
+  $("locUse").textContent = !u ? "none yet" : u.source === "zip" && m ? `ZIP ${m.zip} (${m.place})` :
+    u.source === "manual" && m && m.place ? `${SRC.manual} (${m.place})` : SRC[u.source];
+  $("locXY").textContent = u ? `${u.lat.toFixed(4)}, ${u.lon.toFixed(4)}` : "–";
+  $("clkUse").textContent = t.corrected ? `corrected ${secs(t.applied_offset_s)} from ${t.source}`
+    : t.source === "system" ? "board clock (no GPS time or NTP yet)" : `board clock, checked against ${t.source}`;
+  $("clkGps").textContent = t.gps_offset_s == null ? "no valid GPS time" : secs(t.gps_offset_s);
+  $("clkNtp").textContent = t.ntp_offset_s == null ? (t.ntp_error ? `not available (${t.ntp_error})` : "checking…")
+    : `${secs(t.ntp_offset_s)} · ${t.ntp_server}, ${age(t.ntp_age_s)} ago` + (t.ntp_error ? " (last check failed)" : "");
+  $("locTag").textContent = `${u ? { gps: "GPS", last_gps: "last GPS", zip: "ZIP", manual: "manual" }[u.source] : "no location"} · ${t.source} time`;
+  $("locTag").className = "tag " + (u && t.source !== "system" ? "good" : "warn");
+  const f = $("fNtp").elements.server;
+  if (document.activeElement !== f && !f.dataset.touched) f.value = t.ntp_server ?? "";
+}
+$("fNtp").elements.server.oninput = e => e.target.dataset.touched = "1";
+$("fZip").onsubmit = async ev => {
+  ev.preventDefault(); ltMsg("Looking up…", true);
+  try {
+    const r = (await api("/api/location/zip", { zip: new FormData(ev.target).get("zip") })).result;
+    ltMsg(`Using ZIP ${r.manual.zip}: ${r.manual.place} (${r.manual.lat}, ${r.manual.lon}) when the GPS has no fix.`, true);
+    refresh(); loadTrends();
+  } catch (e) { ltMsg(e.message); }
+};
+$("fLL").onsubmit = async ev => {
+  ev.preventDefault(); const f = new FormData(ev.target);
+  try { await api("/api/location/manual", { lat: +f.get("lat"), lon: +f.get("lon") });
+        ltMsg("Coordinates saved; used when the GPS has no fix.", true); refresh(); loadTrends(); }
+  catch (e) { ltMsg(e.message); }
+};
+$("locClear").onclick = () => arm($("locClear"), "Clear", "Click again", async () => {
+  try { await api("/api/location/clear", {}); ltMsg("ZIP / coordinates cleared.", true); refresh(); loadTrends(); }
+  catch (e) { ltMsg(e.message); }
+});
+$("fNtp").onsubmit = async ev => {
+  ev.preventDefault(); ltMsg("Checking NTP…", true);
+  try {
+    const t = (await api("/api/time/ntp", { server: new FormData(ev.target).get("server") })).result;
+    delete $("fNtp").elements.server.dataset.touched;
+    if (!t.ntp_server) ltMsg("NTP is off.", true);
+    else if (t.ntp_error) ltMsg(`NTP check failed: ${t.ntp_error}`);
+    else ltMsg(`NTP OK: board clock is ${secs(t.ntp_offset_s)} off ${t.ntp_server} (round trip ${(t.ntp_delay_s * 1000).toFixed(0)} ms).`, true);
+    refresh();
+  } catch (e) { ltMsg(e.message); }
+};
 
 async function loadHistory() {
   try { lastHist = await api(`/api/history?hours=${$("hours").value}`); drawChart(lastHist); } catch (e) {}
