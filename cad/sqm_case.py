@@ -104,7 +104,8 @@ HOOD_RO    = 17.5     # hood outer radius (thicker for the internal thread)
 HOOD_BORE_R = WINDOW_D / 2 + 0.8   # hood bore = thread minor radius
 THREAD_P   = 2.0      # thread pitch (right-hand)
 THREAD_H   = 1.0      # thread depth (radial)
-THREAD_CLR = 0.35     # radial clearance, ring vs hood
+THREAD_CLR = 0.5      # radial clearance, ring vs hood (PETG grips itself: 0.5; PLA can go 0.35)
+THREAD_LEN = 6.5      # threaded length at the bottom of the hood; above it a plain bore lets the ring drop in
 RING_H     = 5.0      # retaining ring height
 RING_ID    = 20.5     # clears the beam (needs > ~19 mm at that height)
 PAD_H      = 1.4      # pad length below the ring body
@@ -442,8 +443,13 @@ def make_tube():
     cut.append(cyl(0, 0, z_win, z_top + 1, HOOD_BORE_R))
     # internal thread for the retaining ring, full height of the hood,
     # with a lead-in chamfer at the rim
-    cut.append(thread(HOOD_BORE_R, HOOD_BORE_R + THREAD_H, THREAD_P, z_top + 1 - z_win).translate([0, 0, z_win]))
-    cut.append(cyl(0, 0, z_top - 1.0, z_top + 0.01, HOOD_BORE_R, HOOD_BORE_R + THREAD_H + 0.6))
+    # internal thread only where the ring sits (bottom THREAD_LEN of the hood);
+    # above it a plain bore just under the thread root, so the ring drops
+    # straight in and only turns the last ~2.5 turns to the glass
+    cut.append(thread(HOOD_BORE_R, HOOD_BORE_R + THREAD_H, THREAD_P, THREAD_LEN).translate([0, 0, z_win]))
+    r_clear = HOOD_BORE_R + THREAD_H + 0.02
+    cut.append(cyl(0, 0, z_win + THREAD_LEN - 0.01, z_top + 1, r_clear))
+    cut.append(cyl(0, 0, z_top - 0.8, z_top + 0.01, r_clear, r_clear + 0.8))   # rim chamfer
     # drain slots: the hood above the window would otherwise hold rain.
     # Bottom sits at the gasket top so water on the glass runs out.
     for a in (45, 135, 225, 315):
@@ -477,7 +483,7 @@ def make_retainer():
     r_maj = HOOD_BORE_R + THREAD_H - THREAD_CLR
     r_min = HOOD_BORE_R - THREAD_CLR
     body = thread(r_min, r_maj, THREAD_P, RING_H)
-    ch = 0.7                                   # chamfer thread ends for an easy start
+    ch = 1.0                                   # chamfer thread ends (also absorbs elephant's foot)
     env = (cyl(0, 0, 0, ch, r_min + 0.1, r_maj + 0.05) + cyl(0, 0, ch, RING_H - ch, r_maj + 0.05)
            + cyl(0, 0, RING_H - ch, RING_H, r_maj + 0.05, r_min + 0.1))
     ring = (body ^ env) - cyl(0, 0, -1, RING_H + 1, RING_ID / 2)

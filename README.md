@@ -35,6 +35,8 @@ stl/                     print files, rebuilt by GitHub Actions from cad/sqm_cas
 | `fov_tube.stl` | Black ASA or PETG | Upright, flange down, supports off, 0.12–0.16 mm layers |
 | `tube_gasket_TPU.stl` | TPU (AMS) | Flat, bead up, 0.1 mm layers, 100 % infill |
 | `window_ring.stl` | Black ASA or PETG | As exported (notches on the bed), 0.12–0.16 mm layers |
+
+The window ring screws into the bottom 6.5 mm of the hood (about 2½ turns); above that it drops in freely. Thread clearance is set for PETG (`THREAD_CLR = 0.5` in `cad/sqm_case.py`; PLA can use 0.35). A light smear of silicone grease or dry PTFE spray on the threads stops PETG binding on itself. Screw it in, don't push it.
 | `window_gasket_TPU.stl` | TPU (AMS) | Flat, bead up, 0.1 mm layers, 100 % infill |
 | `window_ring_key.stl` | Any | Tool for turning the window ring |
 
