@@ -153,6 +153,7 @@ def summarize(night, path, to_mpsas, fallback_site):
     dm = [r["mpsas"] for r in dark if r["mpsas"] is not None]
     mm = [r["mpsas"] for r in moonless if r["mpsas"] is not None]
     tc = [r["temp_c"] for r in (dark or rows) if r["temp_c"] is not None]
+    ta = [r["temp_c"] for r in rows if r["temp_c"] is not None]       # the whole noon-to-noon day
     rh = [r["rh"] for r in (dark or rows) if r["rh"] is not None]
     # Moon at local midnight of this night (solar time when we know the longitude)
     y, mo, da = map(int, night.split("-"))
@@ -167,6 +168,8 @@ def summarize(night, path, to_mpsas, fallback_site):
             "sqm_best": _r(_pct(dm, 0.95), 3) if dm else None,
             "moon_illum": round(illum, 3), "moon_waxing": waxing,
             "temp_c": _r(statistics.fmean(tc), 2) if tc else None,
+            "temp_min_c": _r(min(ta), 2) if ta else None, "temp_max_c": _r(max(ta), 2) if ta else None,
+            "temp_mean_c": _r(statistics.fmean(ta), 2) if ta else None,
             "rh": _r(statistics.fmean(rh), 1) if rh else None,
             "gps": gps_stats(rows)}
 

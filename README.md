@@ -273,7 +273,10 @@ noon (from the GPS longitude; the board's time zone until the first fix), so a w
 lands in one file. Each row is the average of one minute of readings, about 1,440 rows and
 roughly 250 KB per day. Temperature and humidity are logged every minute even in daylight,
 when the light sensor is saturated. The History chart (up to 72 h) is rebuilt from these files
-when the app starts, so a reboot doesn't clear it.
+when the app starts, so a reboot doesn't clear it. Its 6, 12 and 24 month views show one point
+per night from the same files: the day's temperature range (low to high, noon to noon) with
+its mean, and the sky brightness with the Moon down. The first long view after installing
+reads every file once (up to a minute on the board for two years); after that it's cached.
 
 Manage them in the **Log files** section of the web page:
 

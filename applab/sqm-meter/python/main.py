@@ -629,6 +629,7 @@ def view_history(hours):
 
 # ---------------------------------------------------------------- trends (from the nightly files)
 TREND_CACHE = os.path.join(LOG_DIR, ".trends_cache.json")
+TREND_VERSION = 2                    # bump when the summary gains fields, so old cache entries are redone
 trend_lock = threading.Lock()        # file reading happens outside the main lock
 try:
     with open(TREND_CACHE) as f:
@@ -660,7 +661,7 @@ def view_trends(nights):
                 st = os.stat(path)
             except OSError:
                 continue
-            key = json.loads(json.dumps([st.st_size, st.st_mtime, c, site]))
+            key = json.loads(json.dumps([st.st_size, st.st_mtime, c, site, TREND_VERSION]))
             hit = trend_cache.get(name)
             if not hit or hit[0] != key:
                 try:
@@ -985,6 +986,7 @@ def alpaca_values():
 
 CLOCK.start()
 seed_history()
+threading.Thread(target=lambda: view_trends(0), daemon=True).start()   # warm the per-night cache for Trends / History
 threading.Thread(target=housekeeping, daemon=True).start()
 Bridge.provide("nmea", gps.feed)
 Bridge.provide("tsl_frame", on_tsl_frame)
