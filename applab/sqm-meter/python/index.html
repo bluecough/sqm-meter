@@ -52,6 +52,28 @@
   th, td { text-align: right; padding: 5px 6px; border-bottom: 1px solid var(--line); }
   th:first-child, td:first-child { text-align: left; }
   th { color: var(--dim); font-weight: 500; }
+  .trends h3 { font-size: 13px; font-weight: 600; margin: 18px 0 6px; color: var(--text); }
+  .trends p { margin: 0 0 8px; color: var(--dim); font-size: 13px; }
+  .trends p.sum { color: var(--text); margin-top: 6px; }
+  .trends select#tNight { font-size: 13px; }
+  .plot { position: relative; }
+  .plot canvas { height: 240px; cursor: crosshair; }
+  .plot canvas.sq { height: 260px; }
+  .tip { position: absolute; pointer-events: none; display: none; background: var(--bg); border: 1px solid var(--line);
+         border-radius: 6px; padding: 6px 8px; font-size: 12px; line-height: 1.4; white-space: nowrap; z-index: 2;
+         font-variant-numeric: tabular-nums; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--dim); margin-top: 4px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+  .legend i.dash { width: 14px; height: 0; border-radius: 0; border-top: 2px dashed; vertical-align: 3px; }
+  .legend i.bar { border-radius: 2px; background: var(--dim); opacity: .35; }
+  .legend i.band { border-radius: 2px; width: 14px; }
+  .legend i.tw { background: var(--dim); opacity: .22; } .legend i.mo { background: var(--chart2); opacity: .16; }
+  .tablewrap.scroll { max-height: 330px; overflow-y: auto; margin-top: 14px; }
+  .tablewrap.scroll thead th { position: sticky; top: 0; background: var(--panel); }
+  .pair { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+  #tTable tbody tr { cursor: pointer; } #tTable tbody tr:hover td { color: var(--accent); }
+  #tTable tr.on td { color: var(--accent); }
+  @media (max-width: 640px) { .trends .wide { display: none; } }
   #msg, #lmsg { min-height: 1.4em; font-size: 13px; }
   #msg.err, #lmsg.err { color: var(--bad); } #msg.ok, #lmsg.ok { color: var(--good); }
   .logs .row label { color: var(--dim); font-size: 13px; display: flex; gap: 8px; align-items: center; }
@@ -143,6 +165,61 @@
     </div>
   </section>
 
+  <section class="card trends" id="trends">
+    <h2>Trends
+      <span class="row">
+        <select id="tNights"><option value="14">14 nights</option><option value="30" selected>30 nights</option>
+          <option value="90">90 nights</option><option value="365">1 year</option><option value="0">All</option></select>
+      </span></h2>
+    <p>One point per night, from the log files. Sky brightness counts only astronomical darkness
+      (Sun more than 18° below the horizon) and uses today's calibration, so nights logged before a
+      calibration change still compare. Higher is darker. Click a night to open it below.</p>
+
+    <h3>Sky brightness per night</h3>
+    <div class="plot"><canvas id="tSqm"></canvas><div class="tip"></div></div>
+    <div class="legend">
+      <span><i style="background:var(--chart)"></i>median, Moon down</span>
+      <span><i style="background:var(--chart2)"></i>median, all dark time</span>
+      <span><i class="dash" style="border-color:var(--good)"></i>darkest (95th percentile)</span>
+      <span><i class="bar"></i>Moon illuminated, % (right)</span>
+    </div>
+
+    <h3>GPS position per night</h3>
+    <div class="plot"><canvas id="tGps"></canvas><div class="tip"></div></div>
+    <div class="legend">
+      <span><i style="background:var(--chart)"></i>east offset, m</span>
+      <span><i class="dash" style="border-color:var(--good)"></i>north offset, m</span>
+      <span><i style="background:var(--chart2)"></i>altitude offset, m (right)</span>
+    </div>
+    <p id="tGpsSum" class="sum"></p>
+
+    <div class="tablewrap scroll"><table id="tTable">
+      <thead><tr><th>Night</th><th>Moon</th><th class="wide">Dark h</th><th>Moon down</th><th class="wide">All dark</th>
+        <th class="wide">Darkest</th><th class="wide">Temp °F</th><th>GPS spread</th><th class="wide">Altitude</th><th class="wide">Sats</th></tr></thead>
+      <tbody><tr><td colspan="10" style="color:var(--dim)">Loading…</td></tr></tbody>
+    </table></div>
+
+    <h3 class="row" style="justify-content:space-between">Night of <select id="tNight"></select></h3>
+    <div class="plot"><canvas id="nSqm"></canvas><div class="tip"></div></div>
+    <div class="legend">
+      <span><i style="background:var(--chart)"></i>mag/arcsec²</span>
+      <span><i style="background:var(--chart2)"></i>temperature °F (right)</span>
+      <span><i class="band tw"></i>twilight</span>
+      <span><i class="band mo"></i>Moon up</span>
+    </div>
+    <div class="pair">
+      <div><h3>Position during the night</h3>
+        <div class="plot"><canvas id="nScatter" class="sq"></canvas><div class="tip"></div></div>
+        <div class="legend"><span>metres from the night's average; faint = early, solid = late; circle = 2DRMS</span></div></div>
+      <div><h3>Altitude and satellites</h3>
+        <div class="plot"><canvas id="nAlt" class="sq"></canvas><div class="tip"></div></div>
+        <div class="legend">
+          <span><i style="background:var(--chart2)"></i>altitude, m</span>
+          <span><i style="background:var(--good)"></i>satellites (right)</span></div></div>
+    </div>
+    <dl class="kv" id="nKv" style="max-width:520px"></dl>
+  </section>
+
   <section class="card">
     <h2>Calibration</h2>
     <div class="kv" style="margin:0 0 14px;max-width:420px">
@@ -218,6 +295,7 @@ $("night").onclick = () => {
   document.body.classList.toggle("night");
   try { localStorage.setItem("night", document.body.classList.contains("night") ? "1" : "0"); } catch (e) {}
   if (lastHist) drawChart(lastHist);
+  redrawTrends();
 };
 
 async function api(path, body) {
@@ -390,6 +468,368 @@ $("reset").onclick = async () => {
   catch (e) { msg(e.message); }
   $("reset").dataset.armed = ""; $("reset").textContent = "Reset calibration";
 };
+// ---------------------------------------------------------------- trends
+const DAY = 86400, M_DEG = 111320, RADS = Math.PI / 180;
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const cssv = n => getComputedStyle(document.body).getPropertyValue(n).trim();
+const pad2 = v => String(v).padStart(2, "0");
+const mean = v => v.reduce((a, b) => a + b, 0) / v.length;
+const median = v => { const s = [...v].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const nightX = s => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) / 1000 / DAY;
+const fmtNight = x => { const d = new Date(x * DAY * 1000); return `${MON[d.getUTCMonth()]} ${d.getUTCDate()}`; };
+const fmtClock = t => { const d = new Date(t * 1000); return pad2(d.getHours()) + ":" + pad2(d.getMinutes()); };
+const sgn = (v, d = 1) => v == null ? "–" : (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(d);
+function alpha(c, a) {
+  if (c.startsWith("#")) {
+    const h = c.length === 4 ? [...c.slice(1)].map(x => x + x).join("") : c.slice(1, 7), v = parseInt(h, 16);
+    return `rgba(${v >> 16},${(v >> 8) & 255},${v & 255},${a})`;
+  }
+  return c.replace(/rgba?\(([^)]*?)(,[^,)]*)?\)/, (m, a3) => `rgba(${a3.split(",").slice(0, 3).join(",")},${a})`);
+}
+function niceRange(vals, minSpan, padF = 0.08) {
+  vals = vals.filter(v => v != null && isFinite(v));
+  if (!vals.length) return null;
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (hi - lo < minSpan) { const m = (hi + lo) / 2; lo = m - minSpan / 2; hi = m + minSpan / 2; }
+  const p = (hi - lo) * padF; return [lo - p, hi + p];
+}
+function niceStep(span, want) {
+  const raw = span / Math.max(1, want), mag = 10 ** Math.floor(Math.log10(raw));
+  return [1, 2, 5, 10].map(m => m * mag).find(s => s >= raw) || raw;
+}
+function canvasCtx(cv) {
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
+  g.font = "11px system-ui"; g.lineWidth = 1;
+  return [g, W, H];
+}
+function runs(rows, test) {               // consecutive minutes where test(row) holds -> [t0, t1]
+  const out = []; let a = null, prev = null;
+  for (const r of rows) {
+    if (test(r)) { if (a == null || r.t - prev > 90) { if (a != null) out.push([a - 30, prev + 30]); a = r.t; } prev = r.t; }
+    else if (a != null) { out.push([a - 30, prev + 30]); a = null; }
+  }
+  if (a != null) out.push([a - 30, prev + 30]);
+  return out;
+}
+
+// x/y chart: lines, dots, bars, shaded bands, hover tooltip, click
+function plot(cv, o) { cv._o = o; cv._draw = drawPlot; drawPlot(cv); hookHover(cv); }
+function drawPlot(cv) {
+  const o = cv._o, [g, W, H] = canvasCtx(cv);
+  const L = 46, R = o.yr ? 46 : 12, T = 10, B = 24, pw = W - L - R, ph = H - T - B;
+  const X = x => L + (x - o.x0) / ((o.x1 - o.x0) || 1) * pw;
+  const line = cssv("--line"), dim = cssv("--dim");
+  cv._pick = px => {
+    if (!o.items || !o.items.length) return null;
+    const xv = o.x0 + (px - L) / pw * (o.x1 - o.x0);
+    let bi = 0, bd = Infinity;
+    o.items.forEach((it, i) => { const d = Math.abs(it.x - xv); if (d < bd) { bd = d; bi = i; } });
+    return bi;
+  };
+  for (const b of o.bands || []) {
+    const a = Math.max(X(b[0]), L), z = Math.min(X(b[1]), L + pw);
+    if (z > a) { g.fillStyle = b[2]; g.fillRect(a, T, z - a, ph); }
+  }
+  g.strokeStyle = line; g.fillStyle = dim;
+  for (const t of o.xTicks(o.x0, o.x1, pw)) {
+    const x = X(t.x); g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + ph); g.stroke();
+    const w = g.measureText(t.label).width;
+    g.fillText(t.label, Math.min(Math.max(x - w / 2, 2), W - w - 2), H - 6);
+  }
+  if (o.empty) { g.fillText(o.empty, L + 10, T + 20); return; }
+  const Ys = {};
+  for (const [side, ax] of [["L", o.yl], ["R", o.yr]]) {
+    if (!ax || !ax.range) continue;
+    const [lo, hi] = ax.range, Y = v => T + (1 - (v - lo) / (hi - lo)) * ph; Ys[side] = Y;
+    g.fillStyle = dim;
+    const st = niceStep(hi - lo, 5);
+    for (let v = Math.ceil(lo / st) * st; v <= hi + 1e-9; v += st) {
+      const y = Y(v), s = ax.fmt(Math.abs(v) < st / 1e6 ? 0 : v);
+      if (side === "L") { g.strokeStyle = line; g.beginPath(); g.moveTo(L, y); g.lineTo(L + pw, y); g.stroke(); }
+      g.fillText(s, side === "L" ? L - 6 - g.measureText(s).width : L + pw + 6, y + 4);
+    }
+  }
+  g.save(); g.beginPath(); g.rect(L, T, pw, ph); g.clip();
+  for (const s of o.series) {
+    const Y = Ys[s.axis || "L"]; if (!Y) continue;
+    g.strokeStyle = g.fillStyle = s.color;
+    if (s.bars) {
+      const bw = Math.max(2, pw / ((o.x1 - o.x0) || 1) * 0.6);
+      for (const [x, y] of s.pts) if (y != null) g.fillRect(X(x) - bw / 2, Y(y), bw, Y(0) - Y(y));
+      continue;
+    }
+    if (s.line !== false) {
+      g.lineWidth = s.width || 1.6; g.setLineDash(s.dash ? [5, 4] : []); g.beginPath();
+      let prev = null;
+      for (const [x, y] of s.pts) {
+        if (y == null) { prev = null; continue; }
+        if (prev != null && x - prev <= (s.gap ?? Infinity)) g.lineTo(X(x), Y(y)); else g.moveTo(X(x), Y(y));
+        prev = x;
+      }
+      g.stroke(); g.setLineDash([]); g.lineWidth = 1;
+    }
+    if (s.dots) for (const [x, y] of s.pts) if (y != null) { g.beginPath(); g.arc(X(x), Y(y), s.r || 2.6, 0, 7); g.fill(); }
+  }
+  if (cv._hi != null && o.items && o.items[cv._hi]) {
+    const x = X(o.items[cv._hi].x);
+    g.strokeStyle = cssv("--accent"); g.setLineDash([3, 3]);
+    g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + ph); g.stroke(); g.setLineDash([]);
+  }
+  g.restore();
+}
+
+// east/north scatter in metres, equal scale
+function scatter(cv, o) { cv._o = o; cv._draw = drawScatter; drawScatter(cv); hookHover(cv); }
+function drawScatter(cv) {
+  const o = cv._o, [g, W, H] = canvasCtx(cv), dim = cssv("--dim"), line = cssv("--line");
+  if (!o.items.length) { g.fillStyle = dim; g.fillText(o.empty || "No GPS fixes this night.", 12, 24); cv._pick = () => null; return; }
+  const L = 40, T = 10, B = 24, side = Math.min(W - L - 12, H - T - B);
+  const cx = L + (W - L - 12) / 2, cy = T + side / 2, S = side / 2 / o.ext;
+  const P = (e, n) => [cx + e * S, cy - n * S];
+  const st = niceStep(o.ext, 3);
+  g.strokeStyle = line; g.fillStyle = dim;
+  for (let v = -Math.floor(o.ext / st) * st; v <= o.ext + 1e-9; v += st) {
+    const [x] = P(v, 0), [, y] = P(0, v), lbl = (Math.abs(v) < 1e-9 ? 0 : +v.toFixed(2)) + "";
+    g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + side); g.stroke();
+    g.beginPath(); g.moveTo(cx - side / 2, y); g.lineTo(cx + side / 2, y); g.stroke();
+    g.fillText(lbl, x - g.measureText(lbl).width / 2, T + side + 14);
+    g.fillText(lbl, cx - side / 2 - 6 - g.measureText(lbl).width, y + 4);
+  }
+  g.fillText("N ↑   E →", cx + side / 2 - 58, T + 12);
+  const c = cssv("--chart"), t0 = o.items[0].t, t1 = o.items[o.items.length - 1].t || t0 + 1;
+  for (const it of o.items) {
+    const [x, y] = P(it.e, it.n);
+    g.fillStyle = alpha(c, 0.15 + 0.75 * (it.t - t0) / ((t1 - t0) || 1));
+    g.beginPath(); g.arc(x, y, 2.2, 0, 7); g.fill();
+  }
+  g.strokeStyle = cssv("--chart2"); g.lineWidth = 1.4;
+  g.beginPath(); g.arc(cx, cy, o.drms2 * S, 0, 7); g.stroke();
+  g.beginPath(); g.moveTo(cx - 5, cy); g.lineTo(cx + 5, cy); g.moveTo(cx, cy - 5); g.lineTo(cx, cy + 5); g.stroke();
+  if (cv._hi != null && o.items[cv._hi]) {
+    const [x, y] = P(o.items[cv._hi].e, o.items[cv._hi].n);
+    g.strokeStyle = cssv("--accent"); g.beginPath(); g.arc(x, y, 5, 0, 7); g.stroke();
+  }
+  g.lineWidth = 1;
+  cv._pick = (px, py) => {
+    let bi = null, bd = 400;
+    o.items.forEach((it, i) => { const [x, y] = P(it.e, it.n), d = (x - px) ** 2 + (y - py) ** 2; if (d < bd) { bd = d; bi = i; } });
+    return bi;
+  };
+}
+
+function hookHover(cv) {
+  if (cv._hooked) return; cv._hooked = true;
+  const tip = cv.parentElement.querySelector(".tip");
+  const at = ev => { const r = cv.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; };
+  cv.addEventListener("mousemove", ev => {
+    const [px, py] = at(ev), i = cv._pick ? cv._pick(px, py) : null;
+    if (i == null) { if (cv._hi != null) { cv._hi = null; tip.style.display = "none"; cv._draw(cv); } return; }
+    if (i !== cv._hi) { cv._hi = i; cv._draw(cv); tip.innerHTML = cv._o.tip(cv._o.items[i]); }
+    tip.style.display = "block";
+    const w = tip.offsetWidth, cw = cv.clientWidth;
+    tip.style.left = (px + 14 + w > cw ? Math.max(0, px - 14 - w) : px + 14) + "px";
+    tip.style.top = Math.max(0, py - tip.offsetHeight - 8) + "px";
+  });
+  cv.addEventListener("mouseleave", () => { cv._hi = null; tip.style.display = "none"; cv._draw(cv); });
+  cv.addEventListener("click", ev => {
+    const [px, py] = at(ev), i = cv._pick ? cv._pick(px, py) : null;
+    if (i != null && cv._o.onclick) cv._o.onclick(cv._o.items[i]);
+  });
+}
+
+function dateTicks(a, b, pw) {
+  const want = Math.max(2, Math.floor(pw / 64)), span = b - a;
+  const st = [1, 2, 3, 7, 14, 28, 56, 91, 182].find(s => span / s <= want) || 365;
+  const out = [], first = Math.ceil(a);
+  for (let x = first; x <= b; x++) if ((x - first) % st === 0) out.push({ x, label: fmtNight(x) });
+  return out;
+}
+function clockTicks(a, b, pw) {
+  const want = Math.max(2, Math.floor(pw / 56)), span = (b - a) / 3600;
+  const st = [1, 2, 3, 4, 6, 12].find(s => span / s <= want) || 24, out = [];
+  for (let t = Math.ceil(a / 3600) * 3600; t <= b; t += 3600) {
+    const h = new Date(t * 1000).getHours();
+    if (h % st === 0) out.push({ x: t, label: fmtClock(t) });
+  }
+  return out;
+}
+
+let tData = null, nData = null;
+function tipNight(n) {
+  return `<b>${n.night}</b><br>Moon down: ${f1(n.sqm_moonless_median, 2)}<br>All dark: ${f1(n.sqm_dark_median, 2)}` +
+    `<br>Darkest: ${f1(n.sqm_best, 2)}<br>Moon ${(n.moon_illum * 100).toFixed(0)}% ${n.moon_waxing ? "waxing" : "waning"}` +
+    (n.dark_hours != null ? `<br>Dark ${n.dark_hours.toFixed(1)} h, Moon down ${n.moonless_hours.toFixed(1)} h` : "");
+}
+function gpsRef(N) {
+  const G = N.filter(n => n.gps.fix_rows);
+  if (!G.length) return null;
+  const alts = G.map(n => n.gps.alt_m).filter(v => v != null);
+  const lat = mean(G.map(n => n.gps.lat)), lon = mean(G.map(n => n.gps.lon));
+  return { lat, lon, alt: alts.length ? mean(alts) : null, k: Math.cos(lat * RADS), n: G.length };
+}
+function gpsOff(g, ref) {
+  if (!g.fix_rows || !ref) return null;
+  return { e: (g.lon - ref.lon) * M_DEG * ref.k, n: (g.lat - ref.lat) * M_DEG,
+           a: g.alt_m != null && ref.alt != null ? g.alt_m - ref.alt : null };
+}
+
+function drawTrends() {
+  if (!tData) return;
+  const N = tData.nights, xs = N.map(n => nightX(n.night));
+  const x0 = xs.length ? xs[0] - 0.7 : 0, x1 = xs.length ? xs[xs.length - 1] + 0.7 : 1;
+  const items = N.map((n, i) => ({ x: xs[i], n }));
+  const empty = N.length ? null : "No nights logged yet.";
+  const open = it => openNight(it.n.night, true);
+  plot($("tSqm"), {
+    x0, x1, xTicks: dateTicks, items, empty, tip: it => tipNight(it.n), onclick: open,
+    yl: { range: niceRange(N.flatMap(n => [n.sqm_moonless_median, n.sqm_dark_median, n.sqm_best]), 0.5), fmt: v => v.toFixed(2) },
+    yr: { range: [0, 100], fmt: v => v.toFixed(0) + "%" },
+    series: [
+      { axis: "R", bars: true, color: alpha(cssv("--dim"), 0.28), pts: N.map((n, i) => [xs[i], n.moon_illum * 100]) },
+      { pts: N.map((n, i) => [xs[i], n.sqm_best]), color: cssv("--good"), dash: true, width: 1.2, gap: 1.5 },
+      { pts: N.map((n, i) => [xs[i], n.sqm_dark_median]), color: cssv("--chart2"), line: false, dots: true, r: 2.4 },
+      { pts: N.map((n, i) => [xs[i], n.sqm_moonless_median]), color: cssv("--chart"), dots: true, gap: 1.5 }]
+  });
+
+  const ref = gpsRef(N), off = N.map(n => gpsOff(n.gps, ref));
+  const E = off.map((o, i) => [xs[i], o && o.e]), Nn = off.map((o, i) => [xs[i], o && o.n]), A = off.map((o, i) => [xs[i], o && o.a]);
+  plot($("tGps"), {
+    x0, x1, xTicks: dateTicks, items, empty: empty || (ref ? null : "No GPS fixes logged yet."), onclick: open,
+    tip: it => {
+      const g = it.n.gps, o = gpsOff(g, ref);
+      if (!o) return `<b>${it.n.night}</b><br>No GPS fix`;
+      return `<b>${it.n.night}</b><br>East ${sgn(o.e, 2)} m, North ${sgn(o.n, 2)} m<br>Altitude ${f1(g.alt_m, 1)} m (${sgn(o.a, 1)})` +
+        `<br>Spread within night ${f1(g.h_spread_m, 2)} m<br>${f1(g.sats, 1)} sats, HDOP ${f1(g.hdop, 2)}<br>Fix ${g.fix_rows} of ${it.n.rows} min`;
+    },
+    yl: { range: niceRange([...E, ...Nn].map(p => p[1]), 2), fmt: v => v.toFixed(1) },
+    yr: { range: niceRange(A.map(p => p[1]), 2), fmt: v => v.toFixed(1) },
+    series: [
+      { pts: E, color: cssv("--chart"), dots: true, gap: 1.5 },
+      { pts: Nn, color: cssv("--good"), dots: true, dash: true, gap: 1.5 },
+      { axis: "R", pts: A, color: cssv("--chart2"), dots: true, gap: 1.5, width: 1.2 }]
+  });
+
+  // plain-language GPS summary
+  const S = $("tGpsSum");
+  if (!ref) S.textContent = "";
+  else {
+    const G = N.map((n, i) => ({ n, o: off[i] })).filter(x => x.o);
+    const hr = Math.sqrt(mean(G.map(x => x.o.e ** 2 + x.o.n ** 2)));
+    const ar = G.some(x => x.o.a != null) ? Math.sqrt(mean(G.filter(x => x.o.a != null).map(x => x.o.a ** 2))) : null;
+    const wander = median(G.map(x => x.n.gps.h_spread_m));
+    let jump = null;
+    for (let i = 1; i < G.length; i++) {
+      const d = Math.hypot(G[i].o.e - G[i - 1].o.e, G[i].o.n - G[i - 1].o.n);
+      if (!jump || d > jump.d) jump = { d, a: G[i - 1].n.night, b: G[i].n.night };
+    }
+    const moved = jump && jump.d > Math.max(5, 3 * wander);
+    S.innerHTML = `Average of ${G.length} night${G.length === 1 ? "" : "s"}: ${ref.lat.toFixed(6)}, ${ref.lon.toFixed(6)}` +
+      (ref.alt != null ? `, ${ref.alt.toFixed(1)} m` : "") + `. Nightly averages sit ${hr.toFixed(1)} m (RMS) from that` +
+      (ar != null ? ` and ${ar.toFixed(1)} m in altitude` : "") + `; within one night the fix typically wanders ${wander.toFixed(1)} m.` +
+      (jump ? ` Largest change between logged nights: ${jump.d.toFixed(1)} m, ${jump.a} → ${jump.b}` +
+        (moved ? ", more than normal GPS wander, so the meter or antenna probably moved." : ", within normal GPS wander.") : "");
+  }
+
+  // table, newest first
+  const tb = $("tTable").tBodies[0];
+  tb.innerHTML = N.length ? "" : '<tr><td colspan="10" style="color:var(--dim)">No nights logged yet.</td></tr>';
+  for (const n of [...N].reverse()) {
+    const tr = document.createElement("tr"), g = n.gps;
+    tr.dataset.night = n.night;
+    tr.innerHTML = `<td>${n.night}</td><td>${(n.moon_illum * 100).toFixed(0)}%</td><td class="wide">${f1(n.dark_hours)}</td>
+      <td>${f1(n.sqm_moonless_median, 2)}</td><td class="wide">${f1(n.sqm_dark_median, 2)}</td><td class="wide">${f1(n.sqm_best, 2)}</td>
+      <td class="wide">${n.temp_c == null ? "–" : cToF(n.temp_c).toFixed(1)}</td>
+      <td>${g.fix_rows ? f1(g.h_spread_m, 1) + " m" : "no fix"}</td><td class="wide">${g.fix_rows ? f1(g.alt_m, 1) + " m" : "–"}</td>
+      <td class="wide">${f1(g.sats, 1)}</td>`;
+    tr.onclick = () => openNight(n.night, true);
+    tb.appendChild(tr);
+  }
+  markNight();
+}
+
+function markNight() {
+  for (const tr of $("tTable").tBodies[0].rows) tr.classList.toggle("on", tr.dataset.night === $("tNight").value);
+}
+
+function drawNight() {
+  const d = nData, R = d ? d.rows : [];
+  const x0 = R.length ? R[0].t : 0, x1 = R.length ? Math.max(R[R.length - 1].t, x0 + 60) : 1;
+  const bands = [...runs(R, r => r.sun_alt != null && r.sun_alt >= -18).map(b => [...b, alpha(cssv("--dim"), 0.22)]),
+                 ...runs(R, r => r.moon_alt != null && r.moon_alt > 0).map(b => [...b, alpha(cssv("--chart2"), 0.16)])];
+  const items = R.map(r => ({ x: r.t, r }));
+  plot($("nSqm"), {
+    x0, x1, xTicks: clockTicks, items, bands, empty: R.length ? null : "Pick a night.",
+    tip: it => { const r = it.r; return `<b>${fmtClock(r.t)}</b><br>${f1(r.mpsas, 2)} mag/arcsec²` +
+      `<br>${r.temp_c == null ? "–" : cToF(r.temp_c).toFixed(1)} °F, ${f1(r.rh, 0)}% RH` +
+      (r.sun_alt != null ? `<br>Sun ${r.sun_alt.toFixed(1)}°, Moon ${r.moon_alt.toFixed(1)}°` : ""); },
+    yl: { range: niceRange(R.map(r => r.mpsas), 0.5), fmt: v => v.toFixed(2) },
+    yr: { range: niceRange(R.map(r => r.temp_c == null ? null : cToF(r.temp_c)), 2), fmt: v => v.toFixed(0) },
+    series: [{ pts: R.map(r => [r.t, r.mpsas]), color: cssv("--chart"), gap: 180 },
+             { axis: "R", pts: R.map(r => [r.t, r.temp_c == null ? null : cToF(r.temp_c)]), color: cssv("--chart2"), gap: 180, width: 1.2 }]
+  });
+
+  const F = R.filter(r => r.lat != null && r.lon != null);
+  let sc = { items: [], ext: 2, drms2: 0 };
+  if (F.length) {
+    const lat0 = mean(F.map(r => r.lat)), lon0 = mean(F.map(r => r.lon)), k = Math.cos(lat0 * RADS);
+    const its = F.map(r => ({ t: r.t, r, e: (r.lon - lon0) * M_DEG * k, n: (r.lat - lat0) * M_DEG }));
+    const drms2 = 2 * Math.sqrt(mean(its.map(i => i.e ** 2 + i.n ** 2)));
+    const ext = Math.max(2, drms2 * 1.1, ...its.map(i => Math.max(Math.abs(i.e), Math.abs(i.n)))) * 1.08;
+    sc = { items: its, ext, drms2 };
+  }
+  scatter($("nScatter"), { ...sc, tip: it => `<b>${fmtClock(it.t)}</b><br>East ${sgn(it.e, 2)} m<br>North ${sgn(it.n, 2)} m` +
+    `<br>Altitude ${f1(it.r.alt, 1)} m<br>${f1(it.r.sats, 0)} sats, HDOP ${f1(it.r.hdop, 2)}` });
+
+  const sats = F.map(r => r.sats).filter(v => v != null);
+  plot($("nAlt"), {
+    x0, x1, xTicks: clockTicks, items: F.map(r => ({ x: r.t, r })), empty: F.length ? null : "No GPS fixes this night.",
+    tip: it => `<b>${fmtClock(it.r.t)}</b><br>Altitude ${f1(it.r.alt, 1)} m<br>${f1(it.r.sats, 0)} sats, HDOP ${f1(it.r.hdop, 2)}`,
+    yl: { range: niceRange(F.map(r => r.alt), 4), fmt: v => v.toFixed(0) },
+    yr: { range: [0, sats.length ? Math.max(...sats) + 2 : 12], fmt: v => v.toFixed(0) },
+    series: [{ pts: F.map(r => [r.t, r.alt]), color: cssv("--chart2"), gap: 180, width: 1.2 },
+             { axis: "R", pts: F.map(r => [r.t, r.sats]), color: cssv("--good"), gap: 180, width: 1.2 }]
+  });
+
+  const n = tData && tData.nights.find(x => x.night === (d && d.night)), kv = $("nKv");
+  if (!d || !n) { kv.innerHTML = ""; return; }
+  const g = n.gps, row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
+  kv.innerHTML =
+    row("Logged", `${R.length} min, ${R.length ? fmtClock(R[0].t) + "–" + fmtClock(R[R.length - 1].t) : "–"}`) +
+    (n.dark_hours != null ? row("Astronomical darkness", `${n.dark_hours.toFixed(1)} h, Moon down ${n.moonless_hours.toFixed(1)} h`)
+                          : row("Astronomical darkness", "unknown (no location yet)")) +
+    row("Median, Moon down", f1(n.sqm_moonless_median, 2)) + row("Median, all dark time", f1(n.sqm_dark_median, 2)) +
+    row("Darkest (95th percentile)", f1(n.sqm_best, 2)) +
+    row("Moon", `${(n.moon_illum * 100).toFixed(0)}% ${n.moon_waxing ? "waxing" : "waning"}`) +
+    row("Temperature / RH", `${n.temp_c == null ? "–" : cToF(n.temp_c).toFixed(1) + " °F"} / ${f1(n.rh, 0)}%`) +
+    (g.fix_rows ? row("GPS fixes", `${g.fix_rows} of ${n.rows} min`) +
+      row("Position", `${g.lat.toFixed(6)}, ${g.lon.toFixed(6)}`) +
+      row("Wander (1σ horizontal / altitude)", `${f1(g.h_spread_m, 2)} m / ${f1(g.alt_spread_m, 2)} m`) +
+      row("Altitude", `${f1(g.alt_m, 1)} m / ${(g.alt_m * 3.28084).toFixed(0)} ft`) +
+      row("Satellites / HDOP", `${f1(g.sats, 1)} / ${f1(g.hdop, 2)}`) : row("GPS", "no fix this night"));
+}
+
+async function openNight(date, scroll) {
+  if (!date) { nData = null; drawNight(); return; }
+  $("tNight").value = date; markNight();
+  try { nData = await api(`/api/night?date=${date}`); } catch (e) { nData = null; }
+  drawNight();
+  if (scroll) $("tNight").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+async function loadTrends() {
+  try { tData = await api(`/api/trends?nights=${$("tNights").value}`); } catch (e) { return; }
+  const sel = $("tNight"), keep = sel.value;
+  sel.innerHTML = [...tData.nights].reverse().map(n => `<option value="${n.night}">${n.night}</option>`).join("");
+  const pick = tData.nights.some(n => n.night === keep) ? keep : (tData.nights.length ? tData.nights[tData.nights.length - 1].night : "");
+  drawTrends();
+  openNight(pick, false);
+}
+function redrawTrends() { drawTrends(); drawNight(); }
+$("tNights").onchange = loadTrends;
+$("tNight").onchange = () => openNight($("tNight").value, false);
+
 // ---------------------------------------------------------------- log files
 function lmsg(text, ok) { const m = $("lmsg"); m.textContent = text; m.className = ok ? "ok" : "err"; }
 function size(b) { return b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(1)} MB`; }
@@ -492,12 +932,13 @@ $("retSave").onclick = async () => {
 };
 
 $("hours").onchange = loadHistory;
-window.addEventListener("resize", () => lastHist && drawChart(lastHist));
+window.addEventListener("resize", () => { if (lastHist) drawChart(lastHist); redrawTrends(); });
 
-refresh(); loadHistory(); loadLogs();
+refresh(); loadHistory(); loadLogs(); loadTrends();
 setInterval(refresh, 3000);
 setInterval(loadHistory, 30000);
 setInterval(loadLogs, 60000);
+setInterval(loadTrends, 300000);
 </script>
 </body>
 </html>

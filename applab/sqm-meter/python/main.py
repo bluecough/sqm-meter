@@ -19,6 +19,8 @@ calibration (zero point, offset, dark), keeps history, logs CSV, and serves:
   GET  /api/gps                   NEO-7M position / fix / satellites / UTC
   GET  /csv                       tonight's log (one CSV per night, one row per minute)
   GET  /api/logs                  list of log files
+  GET  /api/trends?nights=30      one summary per night (SQM, Moon, weather, GPS); 0 = all nights
+  GET  /api/night?date=YYYY-MM-DD per-minute SQM, Sun/Moon altitude and GPS for one night
   GET  /logs/<name>               download one log file
   POST /api/logs/delete           {"names": ["sqm_2026-12-01.csv", ...]}
   POST /api/logs/delete_older     {"date": "2026-12-01", "dry_run": true}  files older than the date
@@ -38,6 +40,7 @@ from urllib.parse import urlparse, parse_qs
 from arduino.app_utils import App, Bridge
 
 import alpaca
+import trends
 from gps import GPS
 
 PORT = int(os.environ.get("SQM_PORT", "5001"))
@@ -60,7 +63,7 @@ STALE_S = 60
 
 LOG_FIELDS = ["utc", "readings", "mpsas", "mpsas_uncal", "err", "raw_norm", "counts", "samples",
               "gain_idx", "temp_c", "rh", "dewpoint_c", "zero_point", "offset", "dark_norm",
-              "gps_lat", "gps_lon", "gps_alt_m", "gps_sats"]
+              "gps_lat", "gps_lon", "gps_alt_m", "gps_sats", "gps_hdop"]
 
 lock = threading.Lock()
 gps = GPS()
@@ -77,9 +80,9 @@ acc = {"m": None}                    # readings of the minute being averaged
 def load_settings():
     try:
         with open(SETTINGS_FILE) as f:
-            return {"retention_days": 0, "longitude": None, **json.load(f)}
+            return {"retention_days": 0, "latitude": None, "longitude": None, **json.load(f)}
     except (OSError, ValueError):
-        return {"retention_days": 0, "longitude": None}
+        return {"retention_days": 0, "latitude": None, "longitude": None}
 
 def save_settings():
     tmp = SETTINGS_FILE + ".tmp"
@@ -264,13 +267,17 @@ def flush_minute():
            "dark_norm": cal["dark_norm"]}
     g = gps.view()
     if g.get("fix"):
-        row.update(gps_lat=g["latitude"], gps_lon=g["longitude"],
-                   gps_alt_m=g["altitude_m"], gps_sats=g["satellites_used"])
-        if g["longitude"] is not None and (settings.get("longitude") is None
-                                           or abs(settings["longitude"] - g["longitude"]) > 0.5):
+        row.update(gps_lat=g["latitude"], gps_lon=g["longitude"], gps_alt_m=g["altitude_m"],
+                   gps_sats=g["satellites_used"], gps_hdop=g["hdop"])
+        if g["longitude"] is not None and g["latitude"] is not None and (
+                settings.get("longitude") is None or settings.get("latitude") is None
+                or abs(settings["longitude"] - g["longitude"]) > 0.05
+                or abs(settings["latitude"] - g["latitude"]) > 0.05):
+            settings["latitude"] = round(g["latitude"], 3)
             settings["longitude"] = round(g["longitude"], 3)
             save_settings()
     path = night_file(t0)
+    upgrade_header(path)
     new = not os.path.exists(path)
     with open(path, "a", newline="") as f:
         w = csv.DictWriter(f, fieldnames=LOG_FIELDS)
@@ -278,6 +285,25 @@ def flush_minute():
             w.writeheader()
         w.writerow(row)
     acc["m"] = None
+
+checked_headers = set()
+
+def upgrade_header(path):
+    """A file started by an older version has fewer columns; rewrite it once with the new header."""
+    if path in checked_headers or not os.path.exists(path):
+        return
+    checked_headers.add(path)
+    with open(path, newline="") as f:
+        rd = csv.DictReader(f)
+        if rd.fieldnames == LOG_FIELDS:
+            return
+        rows = list(rd)
+    tmp = path + ".tmp"
+    with open(tmp, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=LOG_FIELDS, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+    os.replace(tmp, path)
 
 def on_sqm_update(counts, samples, gain_idx):
     if samples <= 0:
@@ -369,6 +395,74 @@ def view_history(hours):
     envp = [{"t": round(t), "temp_c": round(tc, 2), "rh": round(h, 1)}
             for t, tc, h in env_hist if t >= since]
     return {"hours": hours, "sqm": pts, "environment": envp}
+
+
+# ---------------------------------------------------------------- trends (from the nightly files)
+TREND_CACHE = os.path.join(LOG_DIR, ".trends_cache.json")
+trend_lock = threading.Lock()        # file reading happens outside the main lock
+try:
+    with open(TREND_CACHE) as f:
+        trend_cache = json.load(f)   # file name -> [key, summary], so a restart doesn't re-read a year of logs
+except (OSError, ValueError):
+    trend_cache = {}
+
+def trend_inputs():
+    with lock:
+        c = (cal["zero_point"], round(current_offset(), 4), cal["dark_norm"])
+        site = (settings.get("latitude"), settings.get("longitude"))
+    zp, off, dark = c
+    def conv(rn):
+        v = rn - dark
+        return zp - 2.5 * math.log10(v) + off if v > 0 else None
+    return c, conv, site
+
+def view_trends(nights):
+    c, conv, site = trend_inputs()
+    files = sorted((n for n in os.listdir(LOG_DIR) if NIGHT_RE.match(n)), reverse=True)
+    if nights > 0:
+        files = files[:nights]
+    out, changed = [], False
+    with trend_lock:
+        for name in files:
+            path = os.path.join(LOG_DIR, name)
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            key = json.loads(json.dumps([st.st_size, st.st_mtime, c, site]))
+            hit = trend_cache.get(name)
+            if not hit or hit[0] != key:
+                try:
+                    hit = [key, trends.summarize(NIGHT_RE.match(name).group(1), path, conv, site)]
+                except (OSError, ValueError):
+                    continue
+                trend_cache[name] = hit
+                changed = True
+            out.append(hit[1])
+        for gone in set(trend_cache) - set(os.listdir(LOG_DIR)):
+            trend_cache.pop(gone, None)
+            changed = True
+        if changed:
+            try:
+                with open(TREND_CACHE + ".tmp", "w") as f:
+                    json.dump(trend_cache, f)
+                os.replace(TREND_CACHE + ".tmp", TREND_CACHE)
+            except OSError:
+                pass
+    out.sort(key=lambda x: x["night"])
+    return {"nights": out, "calibration": {"zero_point": c[0], "offset": c[1], "dark_norm": c[2]},
+            "dark_sun_alt": trends.DARK_SUN_ALT}
+
+def view_night(date):
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date or ""):
+        raise ValueError("date must be YYYY-MM-DD")
+    path = os.path.join(LOG_DIR, f"sqm_{date}.csv")
+    if not os.path.exists(path):
+        raise KeyError(f"no log for the night of {date}")
+    _, conv, site = trend_inputs()
+    d = trends.series(path, conv, site)
+    d["night"] = date
+    return d
 
 
 # ---------------------------------------------------------------- calibration actions (lock held)
@@ -505,6 +599,14 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/":
             with open(INDEX, "rb") as f:
                 return self._send(200, "text/html; charset=utf-8", f.read())
+        if p == "/api/trends":
+            n = int(parse_qs(u.query).get("nights", ["30"])[0])
+            return self._json(view_trends(max(0, n)))
+        if p == "/api/night":
+            try:
+                return self._json(view_night(parse_qs(u.query).get("date", [""])[0]))
+            except (ValueError, KeyError) as e:
+                return self._json({"ok": False, "error": str(e).strip("'\"")}, 404)
         with lock:
             if p == "/api/current":
                 return self._json({"sqm": view_sqm(), "tsl2591": view_tsl(),

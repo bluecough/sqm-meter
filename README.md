@@ -18,6 +18,7 @@ applab/sqm-meter/        the Arduino App Lab app — copy this folder to the boa
     ├── main.py
     ├── alpaca.py
     ├── gps.py
+    ├── trends.py        night summaries, Sun and Moon positions
     └── index.html
 cad/
 ├── sqm_case.py          parametric enclosure (generates every STL)
@@ -115,7 +116,7 @@ sudo nmcli device wifi connect "SSID" password "PASSWORD"
 
 | Port | What |
 |---|---|
-| 5001 | Web UI; `/api/current`, `/api/sqm`, `/api/tsl2591`, `/api/environment`, `/api/gps`, `/api/history?hours=6`, `/csv` (tonight's log), `/api/logs`, `/logs/<file>` |
+| 5001 | Web UI; `/api/current`, `/api/sqm`, `/api/tsl2591`, `/api/environment`, `/api/gps`, `/api/history?hours=6`, `/csv` (tonight's log), `/api/logs`, `/logs/<file>`, `/api/trends`, `/api/night` |
 | 11111 | ASCOM Alpaca ObservingConditions: SkyQuality, SkyBrightness, Temperature, Humidity, DewPoint; `GPS.Position` and `SQM.Reading` actions |
 | 32227/udp | Alpaca discovery |
 | 10110 | Raw NMEA over TCP (map to a virtual COM port for N.I.N.A. etc.) |
@@ -216,6 +217,27 @@ deleted the same way. The same actions are available over HTTP:
 curl -X POST -H "Content-Type: application/json" -d '{"date":"2026-12-01","dry_run":true}' http://<board-ip>:5001/api/logs/delete_older
 curl -X POST -H "Content-Type: application/json" -d '{"date":"2026-12-01","dry_run":false}' http://<board-ip>:5001/api/logs/delete_older
 ```
+
+## Trends
+
+The **Trends** section of the web page reads the nightly log files (pick 14, 30 or 90 nights,
+a year, or all):
+
+- **Sky brightness per night**: the median with the Moon below the horizon, the median over all
+  dark time, and the darkest 95th percentile, with the Moon's illuminated fraction as bars.
+  Only astronomical darkness counts (Sun more than 18° below the horizon), worked out from the
+  logged GPS position. Values are recomputed from `raw_norm` with the current calibration, so
+  nights logged before a calibration change still compare.
+- **GPS position per night**: each night's average position as east, north and altitude
+  offsets in metres from the average over the range. The text under the chart gives the
+  normal wander within a night and the largest change between nights, and says whether that
+  change is bigger than GPS noise (a sign the meter or antenna moved).
+- **Night of**: click any night in the charts or the table to see it minute by minute: sky
+  brightness and temperature with twilight and Moon-up shading, the GPS fixes scattered
+  around that night's average (with the 2DRMS circle), and altitude and satellites over time.
+
+Hover over a chart for values. The same data is available as JSON from
+`/api/trends?nights=30` and `/api/night?date=YYYY-MM-DD`.
 
 ## Calibrate
 
