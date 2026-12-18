@@ -26,7 +26,7 @@ calibration (zero point, offset, dark), keeps history, logs CSV, and serves:
   POST /api/logs/delete_older     {"date": "2026-12-01", "dry_run": true}  files older than the date
   POST /api/logs/retention        {"days": 365}   0 = keep forever
   GET  /api/say?what=all          one spoken sentence or three, for Siri Shortcuts:
-                                  what = all | sky | weather | gps | time, units = us | metric
+                                  what = all | sky | weather | dew | gps | time, units = us | metric
   GET  /api/time                  clock status: GPS / NTP offsets, correction in use
   POST /api/time/ntp              {"server": "pool.ntp.org"}  set server ('' = off) and check now
   GET  /api/location              location in use (GPS fix, ZIP / manual, or last GPS)
@@ -565,6 +565,22 @@ def say_weather(metric=False):
             out += f" Dew is likely: the temperature is only {m:.1f} degrees above the dew point."
     return out
 
+def say_dew(metric=False):
+    e = view_env()
+    if not e.get("available") or not e.get("ok") or e.get("stale") or e.get("dewpoint_c") is None:
+        return "The humidity sensor has no recent reading."
+    t, td = (e["temp_c"], e["dewpoint_c"]) if metric else (e["temp_f"], e["dewpoint_f"])
+    t, td = round(t), round(td)
+    gap = t - td                      # from the rounded numbers, so what Siri says adds up
+    deg = lambda v: "degree" if v in (1, -1) else "degrees"
+    out = (f"Humidity is {e['rh']:.0f} percent. The dew point is {td} {deg(td)}, "
+           f"{gap} {deg(gap)} below the air temperature of {t}.")
+    if e["dew_risk"]:
+        out += " That's close: expect dew on the optics."
+    elif e["dew_margin_c"] < 5:
+        out += " Keep an eye on it."
+    return out
+
 def say_gps(metric=False):
     g = gps.view()
     if g.get("fix") and g.get("latitude") is not None:
@@ -592,7 +608,8 @@ def say_time():
     return f"The clock is correct, checked against {c['source']}."
 
 def say(what, metric=False):
-    parts = {"sky": say_sky, "weather": lambda: say_weather(metric), "gps": lambda: say_gps(metric), "time": say_time}
+    parts = {"sky": say_sky, "weather": lambda: say_weather(metric), "dew": lambda: say_dew(metric),
+             "humidity": lambda: say_dew(metric), "gps": lambda: say_gps(metric), "time": say_time}
     if what in parts:
         return parts[what]()
     return " ".join(f() for f in (say_sky, lambda: say_weather(metric), lambda: say_gps(metric)))

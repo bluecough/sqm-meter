@@ -7,6 +7,7 @@ on this board and shows up in the Home app as a bridge with:
 
   Outside Temperature   temperature sensor
   Outside Humidity      humidity sensor
+  Dew Point             temperature sensor showing the dew point
   Sky Quality           light sensor whose value is the sky brightness in mag/arcsec^2
                         (HomeKit has no sky-quality type; Home shows it with a "lux" label)
   Sky Light             light sensor, real illuminance in lux from the TSL2591
@@ -85,6 +86,13 @@ class Humidity(Sensor):
         return round(min(100.0, max(0.0, e["rh"]))) if e.get("ok") and not e.get("stale") and e.get("rh") is not None else None
 
 
+class DewPoint(Sensor):
+    SERVICE, CHAR = "TemperatureSensor", "CurrentTemperature"
+    def read(self, d):
+        e = d.get("environment") or {}
+        return round(e["dewpoint_c"], 1) if e.get("ok") and not e.get("stale") and e.get("dewpoint_c") is not None else None
+
+
 class SkyQuality(Sensor):
     SERVICE, CHAR = "LightSensor", "CurrentAmbientLightLevel"
     def read(self, d):
@@ -120,7 +128,7 @@ def main():
     driver = AccessoryDriver(port=PORT, persist_file=os.path.join(STATE_DIR, "accessory.state"))
     bridge = Bridge(driver, "SQM Meter")
     bridge.set_info_service(manufacturer="DIY", model="SQM meter bridge", serial_number="sqm-bridge")
-    for cls, name in ((Temperature, "Outside Temperature"), (Humidity, "Outside Humidity"),
+    for cls, name in ((Temperature, "Outside Temperature"), (Humidity, "Outside Humidity"), (DewPoint, "Dew Point"),
                       (SkyQuality, "Sky Quality"), (SkyLight, "Sky Light"), (DewRisk, "Dew Risk")):
         bridge.add_accessory(cls(driver, name))
     driver.add_accessory(accessory=bridge)

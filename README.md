@@ -210,13 +210,15 @@ GPSGate can split one GPS across several virtual ports.
 
 ### Apple Home (HomeKit)
 
-A small bridge on the board shows the meter in the Home app as **SQM Meter** with five
-sensors, so Siri answers "What's the outside temperature?" and Home can notify you about dew:
+A small bridge on the board shows the meter in the Home app as **SQM Meter** with six
+sensors, so Siri answers "What's the outside temperature?" or "What's the dew point?" and Home
+can notify you about dew:
 
 | Accessory | HomeKit type | Value |
 |---|---|---|
 | Outside Temperature | temperature sensor | °C (Home shows your units) |
 | Outside Humidity | humidity sensor | % |
+| Dew Point | temperature sensor | the dew point (Home shows your units) |
 | Sky Quality | light sensor | sky brightness in mag/arcsec² (Home labels it "lux"; HomeKit has no sky-quality type) |
 | Sky Light | light sensor | real illuminance from the TSL2591, lux |
 | Dew Risk | leak sensor | "leak detected" when the temperature is within 2.5 °C of the dew point |
@@ -251,13 +253,16 @@ quality, Bortle class):
 |---|---|
 | `http://<board-ip>:5001/api/say?what=sky` | "The sky is 21.35 magnitudes per square arcsecond, about Bortle 3…" |
 | `…/api/say?what=weather` | "It's 38 degrees with 88 percent humidity. The dew point is 34 degrees…" |
+| `…/api/say?what=dew` | "Humidity is 88 percent. The dew point is 34 degrees, 4 degrees below the air temperature of 38…" |
 | `…/api/say?what=gps` | "GPS has a 3D fix with 9 satellites, at 40.75 degrees north…" |
 | `…/api/say?what=time` | "The clock is correct, checked against GPS." |
 | `…/api/say` | all of sky, weather and GPS |
 
 Add `&units=metric` for °C and metres. In the **Shortcuts** app: **+** → add **Get Contents of
 URL** with one of the URLs → add **Speak Text** with *Contents of URL* → name the shortcut
-(e.g. "Sky report"). Then "Hey Siri, sky report". It needs the phone on your home Wi-Fi (or a
+(e.g. "Sky report"). Then "Hey Siri, sky report". Siri's own HomeKit answer to "What's the
+humidity?" can't be changed, so for humidity with the dew point and the gap to the air
+temperature, make a shortcut from the `what=dew` URL and call it something like "Dew check". It needs the phone on your home Wi-Fi (or a
 VPN to it).
 
 ## Log files
