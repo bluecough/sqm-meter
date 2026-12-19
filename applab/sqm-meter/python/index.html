@@ -820,8 +820,12 @@ $("fOff").onsubmit = async ev => {
 // N minutes with a countdown, showing what the sensor is doing.
 let darkRun = null;
 async function storeDark(minutes) {
+  const st = await api(`/api/calibration/dark/status?minutes=${minutes}`).catch(() => null);
   renderCal((await api("/api/calibration/dark", { minutes })).result);
-  msg("Dark level stored. You can uncap the tube.", true); refresh(); loadHistory();
+  let t = "Dark level stored";
+  if (st) t += ` from ${st.max_gain_readings} readings` + (st.sem_pct != null ? ` (±${st.sem_pct}%)` : "") +
+    (st.enough ? "" : `. That's fewer than the ${st.need} that give a steady value; measuring for longer would be better`);
+  msg(t + ". You can uncap the tube.", true); refresh(); loadHistory();
 }
 function darkDone() {
   clearInterval(darkRun.timer); darkRun = null;
@@ -830,14 +834,20 @@ function darkDone() {
 $("fDark").onsubmit = async ev => {
   ev.preventDefault();
   const btn = ev.target.querySelector("button");
-  if (darkRun) { darkDone(); msg("Dark measurement cancelled."); return; }
+  if (darkRun) {
+    const early = darkRun.enough ? Math.max(0.2, (Date.now() - darkRun.t0) / 60000) : null;
+    darkDone();
+    if (early) { try { await storeDark(+early.toFixed(2)); } catch (e) { msg(e.message); } }
+    else msg("Dark measurement cancelled.");
+    return;
+  }
   const minutes = +new FormData(ev.target).get("minutes");
   try {                                   // already capped long enough?
     const st = await api(`/api/calibration/dark/status?minutes=${minutes}`);
     if (st.ok && st.max_gain_readings === st.readings && st.mean_uncal_mpsas >= 22) { await storeDark(minutes); return; }
   } catch (e) { return msg(e.message); }
   const t0 = Date.now(), total = minutes * 60;
-  darkRun = { timer: null };
+  darkRun = { timer: null, t0, enough: false };
   btn.textContent = "Cancel";
   const tick = async () => {
     if (!darkRun) return;
@@ -845,10 +855,14 @@ $("fDark").onsubmit = async ev => {
     let line = `Measuring dark: keep the tube capped. ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")} left`;
     try {
       const st = await api(`/api/calibration/dark/status?minutes=${Math.max(0.2, el / 60).toFixed(2)}`);
-      line += ` · ${st.max_gain_readings} dark reading${st.max_gain_readings === 1 ? "" : "s"}`;
+      line += ` · ${st.max_gain_readings} dark reading${st.max_gain_readings === 1 ? "" : "s"} (${st.need} needed)` + (st.sem_pct != null ? `, ±${st.sem_pct}%` : "");
       if (st.gains.length) line += ` · gain ${st.gains.join("/")}`;
+      if (darkRun) darkRun.enough = st.enough;
+      btn.textContent = st.enough ? "Save now" : "Cancel";
+      if (st.enough) line += ` · enough ✓ — press Save now to finish early`;
       if (el > 45 && st.problem && st.readings === 0) line += `. Problem: ${st.problem}`;
       else if (el > 45 && st.problem && st.max_gain_readings < st.readings) line += `. Light is getting in: cap it completely`;
+      else if (el > 30 && st.mean_uncal_mpsas != null && st.mean_uncal_mpsas < 22) line += `. Too bright (${st.mean_uncal_mpsas}): light is getting in, cap it completely`;
     } catch (e) {}
     msg(line, true);
     if (left <= 0) {

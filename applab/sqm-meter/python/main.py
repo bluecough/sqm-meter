@@ -736,6 +736,7 @@ def act_offset(body):
     return cal_summary()
 
 GAIN_NAME = {0: "low", 1: "medium", 2: "high", 3: "maximum"}
+DARK_ENOUGH_N, DARK_ENOUGH_SEM = 10, 10.0    # enough: >= 10 readings and the mean known to +-10 %
 
 def dark_stats(minutes):
     """What the last few minutes look like for a dark frame (lock held)."""
@@ -744,7 +745,13 @@ def dark_stats(minutes):
     gains = sorted({x[4] for x in rows})
     last = sqm_hist[-1][0] if sqm_hist else None
     rn = statistics.fmean(x[1] for x in mx) if mx else None
+    sem = (statistics.stdev(x[1] for x in mx) / math.sqrt(len(mx)) / rn * 100
+           if len(mx) >= 2 and rn and rn > 0 else None)
     return {"minutes": minutes, "readings": len(rows), "max_gain_readings": len(mx),
+            "sem_pct": r(sem, 1), "need": DARK_ENOUGH_N,
+            "enough": len(mx) >= DARK_ENOUGH_N and sem is not None and sem <= DARK_ENOUGH_SEM
+                      and len(mx) == len(rows)
+                      and cal["zero_point"] - 2.5 * math.log10(rn) >= 22.0,     # really dark
             "gains": [GAIN_NAME.get(g, str(g)) for g in gains],
             "last_reading_age_s": round(wallclock() - last) if last else None,
             "mean_uncal_mpsas": r(cal["zero_point"] - 2.5 * math.log10(rn), 2) if rn and rn > 0 else None,
