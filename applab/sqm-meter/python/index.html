@@ -123,6 +123,7 @@
       <dl class="kv" id="sysState"><dt>Board helper</dt><dd>checking…</dd></dl>
       <div class="sysacts">
         <button data-act="/restart/app" data-label="Restart app">Restart app</button>
+        <button data-act="/stop/app" data-label="Stop app">Stop app</button>
         <button data-act="/restart/services" data-label="Restart helper services">Restart helper services</button>
         <button data-act="/reboot" data-label="Reboot board" class="danger">Reboot board</button>
       </div>
@@ -466,7 +467,13 @@ async function ctl(path, post) {
   return j;
 }
 function sysMsg(t, err) { const m = $("sysMsg"); m.textContent = t; m.className = "sysmsg" + (err ? " err" : ""); }
-function showBanner(t) { const b = $("sysBanner"); b.textContent = t; b.hidden = !t; }
+function showBanner(t, startBtn) {
+  const b = $("sysBanner"); b.textContent = t; b.hidden = !t;
+  if (startBtn) {
+    const k = document.createElement("button"); k.textContent = "Start app"; k.className = "primary"; k.style.marginLeft = "10px";
+    k.onclick = () => runSys("/start/app"); b.appendChild(k);
+  }
+}
 async function loadSys() {
   let s;
   try { s = await ctl("/status"); ctlUp = true; }
@@ -502,12 +509,12 @@ $("sysBtn").onclick = e => {
 };
 document.addEventListener("click", e => { if (!e.target.closest(".sys")) { $("sysMenu").hidden = true; $("sysBtn").setAttribute("aria-expanded", "false"); } });
 document.querySelectorAll(".sysacts button").forEach(b => b.onclick = () =>
-  arm(b, b.dataset.label, b.dataset.act === "/reboot" ? "Click again to reboot" : "Click again to confirm", () => runSys(b.dataset.act)));
+  arm(b, b.dataset.label, b.dataset.act === "/reboot" ? "Click again to reboot" : b.dataset.act === "/stop/app" ? "Click again to stop" : "Click again to confirm", () => runSys(b.dataset.act)));
 async function waitFor(test, timeoutS) {
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutS * 1000) {
     await new Promise(r => setTimeout(r, 2500));
-    try { if (await test()) return true; } catch (e) {}
+    try { if (await test()) return true; } catch (e) { if (e.message === "failed") return false; }
   }
   return false;
 }
@@ -523,6 +530,16 @@ async function runSys(act) {
       await new Promise(r => setTimeout(r, 8000));
       const ok = await waitFor(async () => (await fetch("/api/time", { cache: "no-store" })).ok, 300);
       if (ok) location.reload(); else showBanner("The board hasn't come back after 5 minutes. Check its power and Wi-Fi.");
+    } else if (act === "/stop/app") {
+      showBanner("Stopping the app…");
+      const ok = await waitFor(async () => { const s = await ctl("/status"); if (s.job.state === "failed") throw new Error("failed"); return s.job.state === "done"; }, 60);
+      if (ok) showBanner("The app is stopped; the last minute of readings was saved. Keep this page open to start it again, or press Run in App Lab.", true);
+      else { showBanner(""); $("sysMenu").hidden = false; await loadSys(); }
+    } else if (act === "/start/app") {
+      showBanner("Starting the app. The page reloads when it's up.");
+      const ok = await waitFor(async () => { const s = await ctl("/status"); if (s.job.state === "failed") throw new Error("failed"); return s.job.state === "done"; }, 180);
+      if (ok) location.reload();
+      else { showBanner("The app didn't start.", true); $("sysMenu").hidden = false; await loadSys(); }
     } else if (act === "/restart/app") {
       showBanner("Restarting the app. The page reloads when it's back (usually under a minute).");
       const ok = await waitFor(async () => { const s = await ctl("/status"); if (s.job.state === "failed") throw new Error("failed"); return s.job.state === "done"; }, 180);

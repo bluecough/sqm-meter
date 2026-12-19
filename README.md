@@ -209,9 +209,14 @@ GPSGate can split one GPS across several virtual ports.
 ## Restart from the web page
 
 The **Restart ▾** menu at the top right of the web page shows whether the app and the helper
-services are running, and can **Restart app**, **Restart helper services** (Alpaca discovery
-and the Apple Home bridge) or **Reboot board**. Each asks for a second click, and the page
-reloads itself when the board is back.
+services are running, and can **Restart app**, **Stop app**, **Restart helper services**
+(Alpaca discovery and the Apple Home bridge) or **Reboot board**. Each asks for a second click,
+and the page reloads itself when the board is back.
+
+**Stop app** shuts the app down gracefully: it writes out the minute of readings in progress
+and its settings before exiting (App Lab's Stop button does the same). The page that stopped it
+keeps a **Start app** button; once that page is closed, start the app from App Lab or with
+`curl -X POST -H "X-SQM-Action: 1" http://<board-ip>:5002/start/app`.
 
 The app can't restart itself from inside its App Lab container, so a small helper on the
 board's Linux side does it (port 5002). It runs only those fixed actions; browsers can call it

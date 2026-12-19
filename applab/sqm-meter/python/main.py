@@ -40,7 +40,7 @@ Also started:
   TCP 11111   ASCOM Alpaca ObservingConditions device (see alpaca.py)
   UDP 32227   Alpaca discovery
 """
-import csv, io, json, math, os, re, statistics, threading, time, traceback, uuid
+import atexit, csv, io, json, math, os, re, signal, statistics, sys, threading, time, traceback, uuid
 from collections import deque
 from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -997,4 +997,37 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 gps.serve_tcp(NMEA_PORT)
 alpaca.start(alpaca_values, port=ALPACA_PORT, ui_port=PORT, id_file=os.path.join(DATA, "alpaca_id.txt"), clock=wallclock)
 print(f"SQM web UI :{PORT}  Alpaca :{ALPACA_PORT} (discovery udp/32227)  NMEA tcp :{NMEA_PORT}  data in {DATA}")
+
+# ---------------------------------------------------------------- graceful shutdown
+# App Lab's Stop (and the web page's Stop app) sends SIGTERM. Write out the minute in progress
+# and the settings before exiting, so nothing logged is lost.
+_shut = threading.Event()
+
+def shutdown_save():
+    if _shut.is_set():
+        return
+    _shut.set()
+    try:
+        if lock.acquire(timeout=3):
+            try:
+                flush_minute()
+                save_settings()
+            finally:
+                lock.release()
+        print("sqm-meter: saved the current minute and settings, exiting", flush=True)
+    except Exception:
+        traceback.print_exc()
+
+_prev_term = signal.getsignal(signal.SIGTERM)
+
+def _on_term(sig, frame):
+    shutdown_save()
+    if callable(_prev_term):
+        _prev_term(sig, frame)
+    else:
+        sys.exit(0)
+
+signal.signal(signal.SIGTERM, _on_term)
+atexit.register(shutdown_save)
+
 App.run()

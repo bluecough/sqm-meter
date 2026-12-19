@@ -5,6 +5,8 @@ The web page's Restart menu calls this, because the app can't restart itself fro
 App Lab container. It only runs these fixed actions, never anything passed in a request:
 
   POST /restart/app       arduino-app-cli app stop + start user:sqm-meter (as user arduino)
+  POST /stop/app          stop the app gracefully (it saves the minute in progress first)
+  POST /start/app         start it again
   POST /restart/services  systemctl restart alpaca-discovery sqm-homekit (those installed)
   POST /reboot            reboot the board
   GET  /status            app and service state, last action and its output
@@ -61,6 +63,22 @@ def do_restart_app():
         time.sleep(2)
     return 1, "\n".join(out) + "\nThe app didn't answer within 2 minutes after starting."
 
+def do_stop_app():
+    rc, o = sh(as_app_user("app", "stop", APP_ID))
+    for _ in range(30):                       # wait for the web server to go away
+        if app_state() != "running":
+            return rc, f"$ app stop ({rc})\n{o}"
+        time.sleep(1)
+    return 1, f"$ app stop ({rc})\n{o}\nThe app was still answering 30 s after stopping."
+
+def do_start_app():
+    rc, o = sh(as_app_user("app", "start", APP_ID), 300)
+    for _ in range(60):
+        if app_state() == "running":
+            return 0, f"$ app start ({rc})\n{o}"
+        time.sleep(2)
+    return 1, f"$ app start ({rc})\n{o}\nThe app didn't answer within 2 minutes after starting."
+
 def do_restart_services():
     units = [u for u in SERVICES if installed(u)]
     if not units:
@@ -72,7 +90,8 @@ def do_reboot():
     threading.Timer(1.5, lambda: sh(["systemctl", "reboot"], 30)).start()
     return 0, "Rebooting."
 
-ACTIONS = {"/restart/app": do_restart_app, "/restart/services": do_restart_services, "/reboot": do_reboot}
+ACTIONS = {"/restart/app": do_restart_app, "/stop/app": do_stop_app, "/start/app": do_start_app,
+           "/restart/services": do_restart_services, "/reboot": do_reboot}
 
 def run_job(path):
     with job_lock:
