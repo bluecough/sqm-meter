@@ -254,7 +254,8 @@
       </span></h2>
     <p>One point per night, from the log files. Sky brightness counts only astronomical darkness
       (Sun more than 18° below the horizon) and uses today's calibration, so nights logged before a
-      calibration change still compare. Higher is darker. Click a night to open it below.</p>
+      calibration change still compare. Higher is darker. Click a night to open it below.
+      <span id="ephem" style="display:block;margin-top:4px"></span></p>
 
     <h3>Sky brightness per night</h3>
     <div class="plot"><canvas id="tSqm"></canvas><div class="tip"></div></div>
@@ -1191,6 +1192,7 @@ async function loadTrends() {
   const sel = $("tNight"), keep = sel.value;
   sel.innerHTML = [...tData.nights].reverse().map(n => `<option value="${n.night}">${n.night}</option>`).join("");
   const pick = tData.nights.some(n => n.night === keep) ? keep : (tData.nights.length ? tData.nights[tData.nights.length - 1].night : "");
+  $("ephem").textContent = tData.ephemeris ? `Sun and Moon positions: ${tData.ephemeris}.` : "";
   drawTrends();
   openNight(pick, false);
 }

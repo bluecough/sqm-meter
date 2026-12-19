@@ -19,6 +19,7 @@ applab/sqm-meter/        the Arduino App Lab app — copy this folder to the boa
     ├── alpaca.py
     ├── gps.py
     ├── trends.py        night summaries, Sun and Moon positions
+    ├── requirements.txt Skyfield + the JPL DE421 ephemeris (App Lab installs these)
     ├── timesrc.py       clock check: GPS time first, NTP as the backup
     └── index.html
 cad/
@@ -416,6 +417,17 @@ a year, or all):
 
 Hover over a chart for values. The same data is available as JSON from
 `/api/trends?nights=30` and `/api/night?date=YYYY-MM-DD`.
+
+### Sun and Moon positions
+
+Trends and the night view use NASA JPL's **DE421** ephemeris through
+[Skyfield](https://rhodesmill.org/skyfield/) for twilight, Moon-up times and the Moon's phase
+(accurate to milliarcseconds; the Moon's lit fraction to better than 0.001). App Lab installs
+Skyfield and the ephemeris (the `skyfield-data` package, about 17 MB) from
+`python/requirements.txt` the first time the app starts after you copy the file over, so that
+start takes a few minutes. The Trends section says which source is in use. If Skyfield can't be
+installed, the app falls back to built-in Astronomical Almanac formulas (about 0.3° for the
+Moon), and you can also put a `de421.bsp` file in the app's `python` folder yourself.
 
 ## Calibrate
 

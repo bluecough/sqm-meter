@@ -1,10 +1,11 @@
 """Night-by-night trends from the nightly CSV logs.
 
-Sun and Moon positions use low-precision formulas (Astronomical Almanac); good to a fraction
-of a degree for the Sun and about a degree for the Moon, which is plenty to tell
-astronomical darkness and whether the Moon is up.
+Sun and Moon positions come from NASA JPL's DE421 ephemeris through Skyfield when it is
+installed (python/requirements.txt), accurate to milliarcseconds. Until then, or if it can't be
+loaded, low-precision Astronomical Almanac formulas are used: about 0.3 degree for the Moon,
+0.01 degree for the Sun and 0.2 percentage points of illumination.
 """
-import csv, math, statistics
+import csv, math, os, statistics, threading
 from datetime import datetime, timezone
 
 RAD = math.pi / 180
@@ -69,6 +70,92 @@ def moon_phase(ts):
 
 
 # ---------------------------------------------------------------- reading the logs
+# ---------------------------------------------------------------- Skyfield (JPL DE421)
+EPHEM = "de421.bsp"
+_sky = {"ok": False, "why": "not loaded yet"}
+_sky_lock = threading.Lock()
+
+def init_skyfield(data_dir, download=True):
+    """Load DE421: a de421.bsp in data_dir first, then the copy in the skyfield-data package,
+    then (if allowed) download it from JPL into data_dir. Returns a short status string."""
+    try:
+        from skyfield.api import Loader, wgs84
+        from skyfield import almanac
+    except ImportError:
+        _sky.update(ok=False, why="Skyfield isn't installed")
+        return backend()
+    path = os.path.join(data_dir, EPHEM)
+    if not os.path.exists(path):
+        try:
+            from skyfield_data import get_skyfield_data_path
+            p = os.path.join(get_skyfield_data_path(), EPHEM)
+            if os.path.exists(p):
+                path = p
+        except ImportError:
+            pass
+    try:
+        if os.path.exists(path):
+            load = Loader(os.path.dirname(path), verbose=False)
+        elif download:
+            load = Loader(data_dir, verbose=False)
+            load.download(EPHEM)
+        else:
+            raise OSError("no de421.bsp")
+        eph = load(EPHEM)
+        ts = load.timescale(builtin=True)
+    except Exception as e:                 # missing file, failed download, corrupt file
+        _sky.update(ok=False, why=f"DE421 not available ({e})")
+        return backend()
+    with _sky_lock:
+        _sky.update(ok=True, why="", eph=eph, ts=ts, wgs84=wgs84, almanac=almanac,
+                    earth=eph["earth"], sun=eph["sun"], moon=eph["moon"], path=path)
+    return backend()
+
+def backend():
+    return "JPL DE421 (Skyfield)" if _sky["ok"] else f"built-in formulas ({_sky['why']})"
+
+def _sky_time(times):
+    """Unix times -> Skyfield Time. Unix time skips leap seconds, so split it into whole days
+    plus seconds of the day (passing raw seconds would add the 27 leap seconds since 1972)."""
+    import numpy as np
+    t = np.asarray(times, dtype=float)
+    days = np.floor(t / 86400.0)
+    return _sky["ts"].utc(1970, 1, 1 + days, 0, 0, t - days * 86400.0)
+
+def _sky_alts(times, lat, lon):
+    """Sun and Moon true altitudes (degrees, no refraction) for an array of Unix times."""
+    import numpy as np
+    k = _sky
+    t = _sky_time(times)
+    obs = (k["earth"] + k["wgs84"].latlon(lat, lon)).at(t)
+    sa = obs.observe(k["sun"]).apparent().altaz()[0].degrees
+    ma = obs.observe(k["moon"]).apparent().altaz()[0].degrees
+    return np.atleast_1d(sa), np.atleast_1d(ma)
+
+def sky_alts(times, lat, lon):
+    """Altitudes for many times. With Skyfield it samples every 5 minutes and interpolates
+    (error about 0.01 degree), which keeps a year of nights quick on the board."""
+    if not times:
+        return [], []
+    if not _sky["ok"]:
+        return [sun_alt(t, lat, lon) for t in times], [moon_alt(t, lat, lon) for t in times]
+    import numpy as np
+    t = np.asarray(times, dtype=float)
+    grid = np.arange(t.min() - 300, t.max() + 600, 300.0)
+    sa, ma = _sky_alts(grid, lat, lon)
+    return np.interp(t, grid, sa).tolist(), np.interp(t, grid, ma).tolist()
+
+def moon_illum(ts):
+    """(illuminated fraction 0..1, waxing?) from DE421 when loaded, else the formulas."""
+    if not _sky["ok"]:
+        return moon_phase(ts)
+    k = _sky
+    t = _sky_time(float(ts))
+    frac = float(k["almanac"].fraction_illuminated(k["eph"], "moon", t))
+    waxing = float(k["almanac"].moon_phase(k["eph"], t).degrees) < 180.0
+    return frac, waxing
+
+
 def _f(x):
     try:
         return float(x) if x not in (None, "") else None
@@ -113,12 +200,13 @@ def _r(x, n):
     return None if x is None else round(x, n)
 
 def annotate(rows, site):
-    for r in rows:
-        if site:
-            r["sun_alt"] = round(sun_alt(r["t"], *site), 1)
-            r["moon_alt"] = round(moon_alt(r["t"], *site), 1)
-        else:
+    if not site:
+        for r in rows:
             r["sun_alt"] = r["moon_alt"] = None
+        return rows
+    sa, ma = sky_alts([r["t"] for r in rows], *site)
+    for r, s, m in zip(rows, sa, ma):
+        r["sun_alt"], r["moon_alt"] = round(s, 1), round(m, 1)
     return rows
 
 def gps_stats(rows):
@@ -159,7 +247,7 @@ def summarize(night, path, to_mpsas, fallback_site):
     y, mo, da = map(int, night.split("-"))
     midnight = datetime(y, mo, da, tzinfo=timezone.utc).timestamp() + 86400
     midnight -= (site[1] / 15.0 * 3600) if site else 0
-    illum, waxing = moon_phase(midnight)
+    illum, waxing = moon_illum(midnight)
     return {"night": night, "rows": len(rows), "site_known": bool(site),
             "dark_hours": round(len(dark) / 60, 2) if site else None,
             "moonless_hours": round(len(moonless) / 60, 2) if site else None,

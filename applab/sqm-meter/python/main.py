@@ -664,7 +664,8 @@ def view_trends(nights):
                 st = os.stat(path)
             except OSError:
                 continue
-            key = json.loads(json.dumps([st.st_size, st.st_mtime, c, site, TREND_VERSION]))
+            key = json.loads(json.dumps([st.st_size, st.st_mtime, c, site, TREND_VERSION,
+                                         "de421" if trends._sky["ok"] else "formulas"]))
             hit = trend_cache.get(name)
             if not hit or hit[0] != key:
                 try:
@@ -687,7 +688,7 @@ def view_trends(nights):
                 pass
     out.sort(key=lambda x: x["night"])
     return {"nights": out, "calibration": {"zero_point": c[0], "offset": c[1], "dark_norm": c[2]},
-            "dark_sun_alt": trends.DARK_SUN_ALT}
+            "dark_sun_alt": trends.DARK_SUN_ALT, "ephemeris": trends.backend()}
 
 def view_night(date):
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date or ""):
@@ -1000,7 +1001,10 @@ def alpaca_values():
 
 CLOCK.start()
 seed_history()
-threading.Thread(target=lambda: view_trends(0), daemon=True).start()   # warm the per-night cache for Trends / History
+def _ephem_then_warm():
+    print("sqm-meter: Sun/Moon from", trends.init_skyfield(DATA), flush=True)   # JPL DE421 if available
+    view_trends(0)                       # then warm the per-night cache for Trends / History
+threading.Thread(target=_ephem_then_warm, daemon=True).start()
 threading.Thread(target=housekeeping, daemon=True).start()
 Bridge.provide("nmea", gps.feed)
 Bridge.provide("tsl_frame", on_tsl_frame)
