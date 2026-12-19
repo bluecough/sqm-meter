@@ -241,6 +241,10 @@ and its settings before exiting (App Lab's Stop button does the same). The page 
 keeps a **Start app** button; once that page is closed, start the app from App Lab or with
 `curl -X POST -H "X-SQM-Action: 1" http://<board-ip>:5002/start/app`.
 
+The same helper also reports the board's **Wi-Fi signal**, shown as bars and dBm in the top
+bar (hover for the network, band and link rate); the indicator is hidden until the helper is
+installed.
+
 The app can't restart itself from inside its App Lab container, so a small helper on the
 board's Linux side does it (port 5002). It runs only those fixed actions; browsers can call it
 only from the meter's own page. Install once:

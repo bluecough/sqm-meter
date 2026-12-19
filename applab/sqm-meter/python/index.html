@@ -23,6 +23,11 @@
   .dot.ok { background: var(--good); } .dot.stale { background: var(--warn); } .dot.bad { background: var(--bad); }
   header .sp { flex: 1; }
   .sys { position: relative; }
+  .wifi { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--dim);
+          font-variant-numeric: tabular-nums; cursor: default; }
+  .wifi[hidden] { display: none; }
+  .wifi rect { fill: var(--line); } .wifi.good rect.on { fill: var(--good); }
+  .wifi.fair rect.on { fill: var(--warn); } .wifi.poor rect.on { fill: var(--bad); }
   .seg { display: inline-flex; } .seg button { border-radius: 0; padding-left: 10px; padding-right: 10px; }
   .seg button:first-child { border-radius: 6px 0 0 6px; } .seg button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
   .seg button[aria-pressed="true"] { background: var(--accent); color: var(--bg); border-color: var(--accent); }
@@ -116,6 +121,12 @@
   <h1>SQM meter</h1>
   <span id="updated" class="tag">connecting…</span>
   <span class="sp"></span>
+  <span id="wifi" class="wifi" hidden role="img" aria-label="Wi-Fi signal">
+    <svg viewBox="0 0 20 14" width="20" height="14" aria-hidden="true">
+      <rect x="1" y="10" width="3" height="4" rx="0.6"/><rect x="6" y="7" width="3" height="7" rx="0.6"/>
+      <rect x="11" y="4" width="3" height="10" rx="0.6"/><rect x="16" y="0" width="3" height="14" rx="0.6"/>
+    </svg><span id="wifiTxt"></span>
+  </span>
   <span id="svc" class="tag" title="Point ASCOM / NMEA clients here">–</span>
   <a href="/csv" title="Tonight's log">CSV log</a>
   <div class="seg" role="group" aria-label="Temperature units">
@@ -579,6 +590,27 @@ async function runSys(act) {
   ctlBusy = false;
 }
 loadSys(); setInterval(() => { if (!ctlBusy) loadSys(); }, 60000);
+
+// Wi-Fi signal (from the board helper; hidden when the helper isn't installed)
+async function loadWifi() {
+  const el = $("wifi");
+  let w;
+  try { w = await ctl("/wifi"); } catch (e) { el.hidden = true; return; }
+  el.hidden = false;
+  if (!w.connected) {
+    el.className = "wifi poor"; $("wifiTxt").textContent = "no Wi-Fi";
+    el.querySelectorAll("rect").forEach(r => r.classList.remove("on")); el.title = "Wi-Fi not connected"; return;
+  }
+  const pct = w.percent ?? 0, bars = pct >= 75 ? 4 : pct >= 50 ? 3 : pct >= 25 ? 2 : pct > 0 ? 1 : 0;
+  el.querySelectorAll("rect").forEach((r, i) => r.classList.toggle("on", i < bars));
+  el.className = "wifi " + (bars >= 3 ? "good" : bars === 2 ? "fair" : "poor");
+  $("wifiTxt").textContent = w.dbm != null ? `${w.dbm.toFixed(0)} dBm` : `${pct}%`;
+  const band = w.freq ? (parseInt(w.freq) >= 5000 ? "5 GHz" : "2.4 GHz") : "";
+  el.title = [`Wi-Fi ${w.ssid || ""}`.trim(), `signal ${pct}%` + (w.dbm != null ? ` (${w.dbm.toFixed(0)} dBm)` : ""),
+              band, w.rate || ""].filter(Boolean).join(" · ");
+  el.setAttribute("aria-label", el.title);
+}
+loadWifi(); setInterval(loadWifi, 15000);
 
 // ---------------------------------------------------------------- location and time
 const SRC = { gps: "GPS fix", zip: "ZIP code", manual: "entered coordinates", last_gps: "last GPS position" };

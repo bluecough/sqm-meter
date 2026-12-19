@@ -10,11 +10,12 @@ App Lab container. It only runs these fixed actions, never anything passed in a 
   POST /restart/services  systemctl restart alpaca-discovery sqm-homekit (those installed)
   POST /reboot            reboot the board
   GET  /status            app and service state, last action and its output
+  GET  /wifi              Wi-Fi network, signal (dBm and %), band and link rate
 
 Browsers can only call it from the meter's own page (port 5001 on this board): POSTs need an
 X-SQM-Action header, which forces a CORS preflight that only that origin passes.
 """
-import json, os, socket, subprocess, threading, time, urllib.request
+import json, os, re, socket, subprocess, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
 
@@ -48,6 +49,38 @@ def app_state():
             return "running" if r.status == 200 else f"HTTP {r.status}"
     except OSError:
         return "not responding"
+
+PROC_WIRELESS = os.environ.get("SQM_PROC_WIRELESS", "/proc/net/wireless")
+_wifi = {"t": 0.0, "v": None}
+
+def wifi():
+    """Signal level from the kernel, network name and rate from NetworkManager (cached 5 s)."""
+    if time.time() - _wifi["t"] < 5 and _wifi["v"] is not None:
+        return _wifi["v"]
+    v = {"connected": False}
+    try:
+        for line in open(PROC_WIRELESS).read().splitlines()[2:]:
+            iface, rest = line.split(":", 1)
+            f = rest.split()
+            v.update(iface=iface.strip(), quality=float(f[1].rstrip(".")), dbm=float(f[2].rstrip(".")))
+            break
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        rc, out = sh(["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL,FREQ,RATE", "dev", "wifi", "list", "--rescan", "no"], 10)
+        for line in out.splitlines():
+            parts = [p.replace("\\:", ":") for p in re.split(r"(?<!\\):", line)]
+            if parts and parts[0] == "yes" and len(parts) >= 5:
+                v.update(connected=True, ssid=parts[1], percent=int(parts[2] or 0),
+                         freq=parts[3], rate=parts[4])
+                break
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    if "dbm" in v and v["dbm"] < 0:
+        v["connected"] = True
+        v.setdefault("percent", max(0, min(100, int(2 * (v["dbm"] + 100)))))
+    _wifi.update(t=time.time(), v=v)
+    return v
 
 def as_app_user(*args):
     return ["runuser", "-l", APP_USER, "-c", " ".join(["arduino-app-cli", *args])]
@@ -147,6 +180,8 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        if urlparse(self.path).path == "/wifi":
+            return self._send(200, {"ok": True, **wifi()})
         if urlparse(self.path).path != "/status":
             return self._send(404, {"ok": False, "error": "not found"})
         with job_lock:
