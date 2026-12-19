@@ -22,7 +22,8 @@ applab/sqm-meter/        the Arduino App Lab app — copy this folder to the boa
     ├── timesrc.py       clock check: GPS time first, NTP as the backup
     └── index.html
 cad/
-├── sqm_case.py          parametric enclosure (generates every STL)
+├── sqm_case.py          parametric enclosure (generates the case STLs)
+├── mount.py             optional tilt mount for a sheet-metal lip
 └── requirements.txt
 stl/                     print files, rebuilt by GitHub Actions from cad/sqm_case.py
 ```
@@ -38,6 +39,7 @@ stl/                     print files, rebuilt by GitHub Actions from cad/sqm_cas
 | `tube_gasket_TPU.stl` | TPU (AMS) | Flat, bead up, 0.1 mm layers, 100 % infill |
 | `window_cap.stl` | Black ASA or PETG | As exported (upside down, dew-shield rim on the bed), no supports, 0.12–0.16 mm layers |
 | `window_gasket_TPU.stl` | TPU (AMS) | Flat, bead up, 0.1 mm layers, 100 % infill |
+| `mount_tilt_clamp.stl` | ASA or PETG | Optional tilt mount. As exported (pad face down, clamp up), no supports, 4 walls, 40 % infill |
 
 The STLs are generated, not hand-edited. To change a dimension, edit the parameters at the
 top of `cad/sqm_case.py` and push; the **Build STLs** workflow regenerates `stl/` (also
@@ -97,6 +99,27 @@ The lid sits on a tongue along the top of the base walls and is held by 4 screws
 inside corner lugs. The holes are counterbored (6.2 mm wide, 2.2 mm deep) so M3 button-head
 (ISO 7380) or low pan-head screws sit below the lid top and the GPS antenna sits flat. Use
 M3 × 10–14 mm; socket-head cap screws are too tall to sit flush.
+
+## Tilt mount (optional)
+
+`mount_tilt_clamp.stl` bolts to the base's two mounting tabs, tilts the meter **10°**, and
+clamps onto a **vertical sheet-metal lip about 2 mm thick** (it needs at least 18 mm of lip).
+The meter's long side runs along the lip, with the lip under its centre of mass. The pod side
+sits high, so the sky sensor leans 10° toward the USB side; turn the mount round on the lip to
+lean it the other way.
+
+Hardware: 2× M4 × 16 bolts, washers and nuts (tabs to mount), 2× M4 × 12–16 bolts or thumb
+screws and 2× M4 nuts (clamp).
+
+1. Drop an M4 nut into each of the two slots in the clamp jaw (open at the jaw's lower edge)
+   and start the clamp screws from the outside so they just reach the slot.
+2. Set the meter on the pad and bolt it down through the two tabs, nuts underneath.
+3. Slide the slot down over the lip until the lip touches the top of the slot, then tighten
+   the two clamp screws onto the metal (a washer or a dab of rubber under each tip spares the
+   paint).
+
+Change `TILT_DEG`, `LIP_T` and `LIP_DEPTH` at the top of `cad/mount.py` for a different angle,
+lip thickness or lip height, then run `python cad/mount.py`.
 
 ## Wiring (all 3.3 V logic)
 
