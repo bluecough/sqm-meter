@@ -9,6 +9,12 @@
     --bg: #0b0e14; --panel: #131824; --line: #232b3b; --text: #d9dee8; --dim: #8691a8;
     --accent: #7fb2ff; --good: #6fd39a; --warn: #f2b94b; --bad: #ff7a7a; --chart: #7fb2ff; --chart2: #f2b94b;
   }
+  :root { color-scheme: dark; }
+  body.light {
+    color-scheme: light;
+    --bg: #f3f5f9; --panel: #ffffff; --line: #d6dce6; --text: #18202c; --dim: #5a6578;
+    --accent: #2563eb; --good: #15803d; --warn: #b45309; --bad: #c62828; --chart: #2563eb; --chart2: #c2410c;
+  }
   body.night {
     --bg: #000; --panel: #0d0000; --line: #2a0000; --text: #ff3b30; --dim: #a3221b;
     --accent: #ff3b30; --good: #ff3b30; --warn: #ff6a4d; --bad: #ff8c75; --chart: #ff3b30; --chart2: #a3221b;
@@ -29,8 +35,10 @@
   .wifi rect { fill: var(--line); } .wifi.good rect.on { fill: var(--good); }
   .wifi.fair rect.on { fill: var(--warn); } .wifi.poor rect.on { fill: var(--bad); }
   .seg { display: inline-flex; } .seg button { border-radius: 0; padding-left: 10px; padding-right: 10px; }
-  .seg button:first-child { border-radius: 6px 0 0 6px; } .seg button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+  .seg button + button { margin-left: -1px; }
+  .seg button:first-child { border-radius: 6px 0 0 6px; } .seg button:last-child { border-radius: 0 6px 6px 0; }
   .seg button[aria-pressed="true"] { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+  body.night .seg button[aria-pressed="true"] { background: var(--line); color: var(--text); }   /* no bright red blocks at night */
   #sysBtn { display: inline-flex; align-items: center; gap: 6px; }
   .sysmenu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: min(330px, calc(100vw - 32px));
              background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px;
@@ -116,6 +124,10 @@
 </style>
 </head>
 <body>
+<script>   /* apply the saved theme before the page paints */
+  try { const t = localStorage.getItem("theme") || (localStorage.getItem("night") === "1" ? "night" : "dark");
+        if (t === "light" || t === "night") document.body.classList.add(t); } catch (e) {}
+</script>
 <header>
   <span id="dot" class="dot"></span>
   <h1>SQM meter</h1>
@@ -129,10 +141,12 @@
   </span>
   <span id="svc" class="tag" title="Point ASCOM / NMEA clients here">–</span>
   <a href="/csv" title="Tonight's log">CSV log</a>
-  <div class="seg" role="group" aria-label="Temperature units">
+  <div class="seg units" role="group" aria-label="Temperature units">
     <button data-u="F" aria-pressed="true">°F</button><button data-u="C" aria-pressed="false">°C</button>
   </div>
-  <button id="night" title="Red-only display to keep your night vision">Night mode</button>
+  <div class="seg theme" role="group" aria-label="Display mode">
+    <button data-theme="light" aria-pressed="false" title="Light background">Light</button><button data-theme="dark" aria-pressed="true" title="Dark background (default)">Dark</button><button data-theme="night" aria-pressed="false" title="Red only, to keep your night vision">Night</button>
+  </div>
   <div class="sys">
     <button id="sysBtn" aria-haspopup="true" aria-expanded="false" title="Restart the app or the board's helper services">
       <span id="sysDot" class="dot"></span> Restart ▾</button>
@@ -380,7 +394,7 @@ const dT = d => UNIT === "C" ? d : d * 9 / 5;                // a temperature di
 const TU = () => UNIT === "C" ? "°C" : "°F";
 function applyUnits() {
   document.querySelectorAll(".tu").forEach(e => e.textContent = TU());
-  document.querySelectorAll(".seg button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.u === UNIT)));
+  document.querySelectorAll(".seg.units button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.u === UNIT)));
 }
 function setUnit(u, save) {
   if (u !== "C" && u !== "F") return;
@@ -391,16 +405,22 @@ function setUnit(u, save) {
     api("/api/settings/units", { unit: u }).catch(() => {}).finally(() => unitPending = false);
   }
 }
-document.querySelectorAll(".seg button").forEach(b => b.onclick = () => setUnit(b.dataset.u, true));
+document.querySelectorAll(".seg.units button").forEach(b => b.onclick = () => setUnit(b.dataset.u, true));
 let lastHist = null;
 
-try { if (localStorage.getItem("night") === "1") document.body.classList.add("night"); } catch (e) {}
-$("night").onclick = () => {
-  document.body.classList.toggle("night");
-  try { localStorage.setItem("night", document.body.classList.contains("night") ? "1" : "0"); } catch (e) {}
-  drawHistory();
-  redrawTrends();
-};
+// display mode: light / dark (default) / night (red only); remembered on this device
+function currentTheme() { return document.body.classList.contains("light") ? "light" : document.body.classList.contains("night") ? "night" : "dark"; }
+function setTheme(t) {
+  document.body.classList.remove("light", "night");
+  if (t === "light" || t === "night") document.body.classList.add(t);
+  document.querySelectorAll(".seg.theme button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.theme === t)));
+  try { localStorage.setItem("theme", t); localStorage.removeItem("night"); } catch (e) {}
+  drawHistory(); redrawTrends();
+}
+document.querySelectorAll(".seg.theme button").forEach(b => {
+  b.setAttribute("aria-pressed", String(b.dataset.theme === currentTheme()));
+  b.onclick = () => setTheme(b.dataset.theme);
+});
 
 const OLD_APP = "The board is still running the previous version of the app. Press Run in App Lab to restart it.";
 async function api(path, body) {
