@@ -169,7 +169,6 @@
       <h2>Environment <span id="dewTag" class="tag">–</span></h2>
       <div class="big"><span id="temp">–</span><span class="unit tu" id="tempUnit">°F</span></div>
       <dl class="kv">
-        <dt>Temperature</dt><dd id="tempAlt">–</dd>
         <dt>Humidity</dt><dd id="rh">–</dd>
         <dt>Dew point</dt><dd id="dp">–</dd>
         <dt>Margin to dew</dt><dd id="margin">–</dd>
@@ -453,7 +452,6 @@ async function refresh() {
     $("satTag").className = "tag " + (t.ok && !t.saturated ? "good" : "warn");
 
     $("temp").textContent = e.temp_c == null ? "–" : toT(e.temp_c).toFixed(1);
-    $("tempAlt").textContent = e.temp_c == null ? "–" : UNIT === "C" ? `${e.temp_f.toFixed(1)} °F` : `${e.temp_c.toFixed(1)} °C`;
     $("rh").textContent = e.rh == null ? "–" : `${e.rh.toFixed(1)} %`;
     $("dp").textContent = e.dewpoint_f == null ? "–" : `${toT(e.dewpoint_c).toFixed(1)} ${TU()}`;
     $("margin").textContent = e.dew_margin_c == null ? "–" : `${dT(e.dew_margin_c).toFixed(1)} ${TU()}`;
