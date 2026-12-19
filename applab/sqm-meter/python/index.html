@@ -346,8 +346,9 @@
         <button>Set offset</button>
       </form>
       <form id="fDark">
-        <p><b>3. Dark level.</b> Cap the tube completely so no light gets in, wait, then measure.
-          This is subtracted from every reading. Do it before adding reference sessions.</p>
+        <p><b>3. Dark level.</b> Cap the tube completely so no light gets in, then press Measure
+          dark and leave it capped until the countdown ends. This is subtracted from every reading.
+          Do it before adding reference sessions.</p>
         <label>Average over last (minutes)<input name="minutes" type="number" value="5" min="1" max="60" required></label>
         <div class="row"><button>Measure dark</button><button type="button" id="darkClear">Clear dark</button></div>
       </form>
@@ -815,10 +816,47 @@ $("fOff").onsubmit = async ev => {
   try { renderCal((await api("/api/calibration/offset", { offset: +new FormData(ev.target).get("offset") })).result);
         msg("Offset set.", true); refresh(); loadHistory(); } catch (e) { msg(e.message); }
 };
+// Dark level: if the last N minutes were already dark, store them; otherwise measure the next
+// N minutes with a countdown, showing what the sensor is doing.
+let darkRun = null;
+async function storeDark(minutes) {
+  renderCal((await api("/api/calibration/dark", { minutes })).result);
+  msg("Dark level stored. You can uncap the tube.", true); refresh(); loadHistory();
+}
+function darkDone() {
+  clearInterval(darkRun.timer); darkRun = null;
+  $("fDark").querySelector("button").textContent = "Measure dark";
+}
 $("fDark").onsubmit = async ev => {
   ev.preventDefault();
-  try { renderCal((await api("/api/calibration/dark", { minutes: +new FormData(ev.target).get("minutes") })).result);
-        msg("Dark level stored.", true); refresh(); loadHistory(); } catch (e) { msg(e.message); }
+  const btn = ev.target.querySelector("button");
+  if (darkRun) { darkDone(); msg("Dark measurement cancelled."); return; }
+  const minutes = +new FormData(ev.target).get("minutes");
+  try {                                   // already capped long enough?
+    const st = await api(`/api/calibration/dark/status?minutes=${minutes}`);
+    if (st.ok && st.max_gain_readings === st.readings && st.mean_uncal_mpsas >= 22) { await storeDark(minutes); return; }
+  } catch (e) { return msg(e.message); }
+  const t0 = Date.now(), total = minutes * 60;
+  darkRun = { timer: null };
+  btn.textContent = "Cancel";
+  const tick = async () => {
+    if (!darkRun) return;
+    const el = (Date.now() - t0) / 1000, left = Math.max(0, total - el);
+    let line = `Measuring dark: keep the tube capped. ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")} left`;
+    try {
+      const st = await api(`/api/calibration/dark/status?minutes=${Math.max(0.2, el / 60).toFixed(2)}`);
+      line += ` · ${st.max_gain_readings} dark reading${st.max_gain_readings === 1 ? "" : "s"}`;
+      if (st.gains.length) line += ` · gain ${st.gains.join("/")}`;
+      if (el > 45 && st.problem && st.readings === 0) line += `. Problem: ${st.problem}`;
+      else if (el > 45 && st.problem && st.max_gain_readings < st.readings) line += `. Light is getting in: cap it completely`;
+    } catch (e) {}
+    msg(line, true);
+    if (left <= 0) {
+      darkDone();
+      try { await storeDark(minutes); } catch (e) { msg(e.message); }
+    }
+  };
+  darkRun.timer = setInterval(tick, 5000); tick();
 };
 $("darkClear").onclick = async () => {
   try { renderCal((await api("/api/calibration/dark/clear", {})).result); msg("Dark level cleared.", true); refresh(); }

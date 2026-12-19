@@ -735,15 +735,44 @@ def act_offset(body):
     save_cal()
     return cal_summary()
 
+GAIN_NAME = {0: "low", 1: "medium", 2: "high", 3: "maximum"}
+
+def dark_stats(minutes):
+    """What the last few minutes look like for a dark frame (lock held)."""
+    rows = window(minutes)
+    mx = [x for x in rows if x[4] == 3]
+    gains = sorted({x[4] for x in rows})
+    last = sqm_hist[-1][0] if sqm_hist else None
+    rn = statistics.fmean(x[1] for x in mx) if mx else None
+    return {"minutes": minutes, "readings": len(rows), "max_gain_readings": len(mx),
+            "gains": [GAIN_NAME.get(g, str(g)) for g in gains],
+            "last_reading_age_s": round(wallclock() - last) if last else None,
+            "mean_uncal_mpsas": r(cal["zero_point"] - 2.5 * math.log10(rn), 2) if rn and rn > 0 else None,
+            "ok": len(mx) >= 3}
+
+def dark_problem(st):
+    if st["readings"] == 0:
+        age = st["last_reading_age_s"]
+        return (("no readings arrived from the TSL2591 in that time "
+                 f"(the last one was {age} s ago)") if age is not None else
+                "no readings have arrived from the TSL2591 since the app started") + \
+               ": check the TSL2591 card on this page"
+    if st["max_gain_readings"] < st["readings"]:
+        return (f"the sensor was at {', '.join(st['gains'])} gain, so light is reaching it: "
+                "cap the tube completely (foil over the end works) and wait a minute")
+    return f"only {st['max_gain_readings']} dark readings so far; keep it capped a little longer"
+
 def act_dark(body):
     minutes = float(body.get("minutes", 5))
+    st = dark_stats(minutes)
     rows = [x for x in window(minutes) if x[4] == 3]      # MAX gain only
     if len(rows) < 3:
-        raise ValueError(f"need at least 3 MAX-gain readings in the last {minutes:g} min with the sensor capped")
+        raise ValueError(f"need at least 3 dark readings at maximum gain in the last {minutes:g} min: {dark_problem(st)}")
     dark = statistics.fmean(x[1] for x in rows)
     if dark > 0 and cal["zero_point"] - 2.5 * math.log10(dark) < 22.0 and not body.get("force"):
-        raise ValueError("that window is too bright for a dark frame (brighter than ~22 mag/arcsec^2) - "
-                         "is the tube fully capped? Send \"force\": true to store it anyway")
+        raise ValueError(f"still too bright for a dark level: it read {cal['zero_point'] - 2.5 * math.log10(dark):.1f} "
+                         "mag/arcsec² and a capped sensor reads darker than 22, so light is getting in. "
+                         "Cap the tube completely (foil over the end works) and measure again")
     cal["dark_norm"] = round(dark, 9)
     cal["dark_utc"] = utc()
     save_cal()
@@ -936,6 +965,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(view_env())
             if p == "/api/calibration":
                 return self._json(cal_summary())
+            if p == "/api/calibration/dark/status":
+                m = float(parse_qs(u.query).get("minutes", ["5"])[0])
+                st = dark_stats(max(0.1, min(60.0, m)))
+                st["problem"] = None if st["ok"] else dark_problem(st)
+                return self._json(st)
             if p == "/api/history":
                 hours = float(parse_qs(u.query).get("hours", ["6"])[0])
                 return self._json(view_history(max(0.1, min(hours, 72))))
