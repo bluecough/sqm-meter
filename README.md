@@ -328,7 +328,8 @@ quality, Bortle class):
 | `…/api/say?what=time` | "The clock is correct, checked against GPS." |
 | `…/api/say` | all of sky, weather and GPS |
 
-Add `&units=metric` for °C and metres. In the **Shortcuts** app: **+** → add **Get Contents of
+They answer in the units picked with the **°F / °C** switch at the top of the web page
+(Celsius also gives metres); add `&units=us` or `&units=metric` to override. In the **Shortcuts** app: **+** → add **Get Contents of
 URL** with one of the URLs → add **Speak Text** with *Contents of URL* → name the shortcut
 (e.g. "Sky report"). Then "Hey Siri, sky report". Siri's own HomeKit answer to "What's the
 humidity?" can't be changed, so for humidity with the dew point and the gap to the air

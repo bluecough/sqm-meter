@@ -27,6 +27,8 @@ calibration (zero point, offset, dark), keeps history, logs CSV, and serves:
   POST /api/logs/retention        {"days": 365}   0 = keep forever
   GET  /api/say?what=all          one spoken sentence or three, for Siri Shortcuts:
                                   what = all | sky | weather | dew | gps | time, units = us | metric
+                                  (default: the °F / °C choice on the web page)
+  POST /api/settings/units        {"unit": "C"}   temperature units for the page and Siri
   GET  /api/time                  clock status: GPS / NTP offsets, correction in use
   POST /api/time/ntp              {"server": "pool.ntp.org"}  set server ('' = off) and check now
   GET  /api/location              location in use (GPS fix, ZIP / manual, or last GPS)
@@ -96,7 +98,8 @@ acc = {"m": None}                    # readings of the minute being averaged
 SETTING_DEFAULTS = {"retention_days": 0,
                     "latitude": None, "longitude": None,            # last GPS position
                     "manual": None,                                  # {zip, place, lat, lon} fallback
-                    "ntp_server": "pool.ntp.org"}
+                    "ntp_server": "pool.ntp.org",
+                    "temp_unit": "F"}                                # web page and Siri: "F" or "C"
 
 def load_settings():
     try:
@@ -765,6 +768,14 @@ def act_reset(_):
     save_cal()
     return cal_summary()
 
+def act_units(body):
+    u = str(body.get("unit", "")).upper()
+    if u not in ("F", "C"):
+        raise ValueError("unit must be F or C")
+    settings["temp_unit"] = u
+    save_settings()
+    return {"temp_unit": u}
+
 def act_logs_delete(body):
     names = body.get("names")
     if not isinstance(names, list) or not names:
@@ -836,6 +847,7 @@ NOLOCK = {"/api/time/browser": act_browser_time, "/api/location/zip": act_zip, "
           "/api/location/clear": act_location_clear, "/api/time/ntp": act_ntp}
 
 ACTIONS = {"/api/calibration/reference": act_reference,
+           "/api/settings/units": act_units,
            "/api/logs/delete": act_logs_delete,
            "/api/logs/delete_older": act_logs_older,
            "/api/logs/retention": act_logs_retention,
@@ -888,7 +900,8 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/say":
             qs = parse_qs(u.query)
             what = qs.get("what", ["all"])[0].lower()
-            metric = qs.get("units", ["us"])[0].lower().startswith("m")
+            u = qs.get("units", [""])[0].lower()
+            metric = u.startswith("m") if u else settings.get("temp_unit") == "C"
             with lock:
                 text = say(what, metric)
             return self._send(200, "text/plain; charset=utf-8", text + "\n")
@@ -910,6 +923,7 @@ class Handler(BaseHTTPRequestHandler):
                                    "environment": view_env(), "gps": gps.view(),
                                    "calibration": cal_summary(), "utc": utc(),
                                    "time": CLOCK.status(), "location": site_view(),
+                                   "temp_unit": settings.get("temp_unit", "F"),
                                    "services": {"alpaca_port": ALPACA_PORT, "nmea_tcp_port": NMEA_PORT}})
             if p == "/api/gps":
                 return self._json(gps.view())

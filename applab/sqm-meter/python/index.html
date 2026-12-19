@@ -23,6 +23,9 @@
   .dot.ok { background: var(--good); } .dot.stale { background: var(--warn); } .dot.bad { background: var(--bad); }
   header .sp { flex: 1; }
   .sys { position: relative; }
+  .seg { display: inline-flex; } .seg button { border-radius: 0; padding-left: 10px; padding-right: 10px; }
+  .seg button:first-child { border-radius: 6px 0 0 6px; } .seg button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: var(--bg); border-color: var(--accent); }
   #sysBtn { display: inline-flex; align-items: center; gap: 6px; }
   .sysmenu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: min(330px, calc(100vw - 32px));
              background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px;
@@ -115,6 +118,9 @@
   <span class="sp"></span>
   <span id="svc" class="tag" title="Point ASCOM / NMEA clients here">–</span>
   <a href="/csv" title="Tonight's log">CSV log</a>
+  <div class="seg" role="group" aria-label="Temperature units">
+    <button data-u="F" aria-pressed="true">°F</button><button data-u="C" aria-pressed="false">°C</button>
+  </div>
   <button id="night" title="Red-only display to keep your night vision">Night mode</button>
   <div class="sys">
     <button id="sysBtn" aria-haspopup="true" aria-expanded="false" title="Restart the app or the board's helper services">
@@ -161,7 +167,7 @@
     </div>
     <div class="card">
       <h2>Environment <span id="dewTag" class="tag">–</span></h2>
-      <div class="big"><span id="temp">–</span><span class="unit" id="tempUnit">°F</span></div>
+      <div class="big"><span id="temp">–</span><span class="unit tu" id="tempUnit">°F</span></div>
       <dl class="kv">
         <dt>Temperature</dt><dd id="tempAlt">–</dd>
         <dt>Humidity</dt><dd id="rh">–</dd>
@@ -226,7 +232,7 @@
     <div class="plot hist"><canvas id="chart"></canvas><div class="tip"></div></div>
     <div class="row" style="margin-top:6px;font-size:13px;color:var(--dim)">
       <span><span style="color:var(--chart)">●</span> <span id="histL">mag/arcsec² (left)</span></span>
-      <span><span style="color:var(--chart2)">●</span> <span id="histR">temperature °F (right)</span></span>
+      <span><span style="color:var(--chart2)">●</span> <span id="histR">temperature <span class="tu">°F</span> (right)</span></span>
     </div>
   </section>
 
@@ -264,7 +270,7 @@
         <th class="wide" title="Hours with the Sun more than 18° below the horizon">Dark h</th>
         <th title="Median sky brightness while the Moon was below the horizon (mag/arcsec²)">SQM Moon down</th>
         <th class="wide" title="Median sky brightness over all dark time, Moon up or down">SQM all dark</th>
-        <th class="wide" title="Darkest readings of the night (95th percentile)">Darkest</th><th class="wide">Temp °F</th><th>GPS spread</th><th class="wide">Altitude</th><th class="wide">Sats</th></tr></thead>
+        <th class="wide" title="Darkest readings of the night (95th percentile)">Darkest</th><th class="wide">Temp <span class="tu">°F</span></th><th>GPS spread</th><th class="wide">Altitude</th><th class="wide">Sats</th></tr></thead>
       <tbody><tr><td colspan="10" style="color:var(--dim)">Loading…</td></tr></tbody>
     </table></div>
 
@@ -272,7 +278,7 @@
     <div class="plot"><canvas id="nSqm"></canvas><div class="tip"></div></div>
     <div class="legend">
       <span><i style="background:var(--chart)"></i>mag/arcsec²</span>
-      <span><i style="background:var(--chart2)"></i>temperature °F (right)</span>
+      <span><i style="background:var(--chart2)"></i>temperature <span class="tu">°F</span> (right)</span>
       <span><i class="band tw"></i>twilight</span>
       <span><i class="band mo"></i>Moon up</span>
     </div>
@@ -323,7 +329,7 @@
     </div>
     <div id="msg"></div>
     <div class="tablewrap"><table>
-      <thead><tr><th>Session (UTC)</th><th>Reference</th><th>Measured</th><th>σ</th><th>n</th><th>Temp °C</th><th>Offset</th><th></th></tr></thead>
+      <thead><tr><th>Session (UTC)</th><th>Reference</th><th>Measured</th><th>σ</th><th>n</th><th>Temp <span class="tu">°F</span></th><th>Offset</th><th></th></tr></thead>
       <tbody id="sessions"><tr><td colspan="8" style="color:var(--dim)">No sessions yet.</td></tr></tbody>
     </table></div>
     <div class="row" style="margin-top:12px"><button class="danger" id="reset">Reset calibration</button></div>
@@ -356,7 +362,25 @@
 <script>
 const $ = id => document.getElementById(id);
 const f1 = (v, d = 1) => v == null ? "–" : Number(v).toFixed(d);
-const cToF = c => c * 9 / 5 + 32;
+// temperature units: the board stores the choice, so every device and Siri use the same
+let UNIT = "F", unitPending = false;
+const toT = c => UNIT === "C" ? c : c * 9 / 5 + 32;          // °C -> display units
+const dT = d => UNIT === "C" ? d : d * 9 / 5;                // a temperature difference
+const TU = () => UNIT === "C" ? "°C" : "°F";
+function applyUnits() {
+  document.querySelectorAll(".tu").forEach(e => e.textContent = TU());
+  document.querySelectorAll(".seg button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.u === UNIT)));
+}
+function setUnit(u, save) {
+  if (u !== "C" && u !== "F") return;
+  const changed = u !== UNIT; UNIT = u; applyUnits();
+  if (changed) { refresh(); drawHistory(); redrawTrends(); }
+  if (save) {
+    unitPending = true;
+    api("/api/settings/units", { unit: u }).catch(() => {}).finally(() => unitPending = false);
+  }
+}
+document.querySelectorAll(".seg button").forEach(b => b.onclick = () => setUnit(b.dataset.u, true));
 let lastHist = null;
 
 try { if (localStorage.getItem("night") === "1") document.body.classList.add("night"); } catch (e) {}
@@ -394,7 +418,7 @@ function renderCal(c) {
     const tr = document.createElement("tr");
     tr.innerHTML = `<td title="${s.note || ""}">${s.utc.replace("T", " ").slice(0, 16)}</td>
       <td>${s.reference.toFixed(2)}</td><td>${s.measured_uncal.toFixed(2)}</td><td>${s.std.toFixed(3)}</td>
-      <td>${s.n}</td><td>${f1(s.temp_c)}</td><td>${(s.offset >= 0 ? "+" : "") + s.offset.toFixed(3)}</td>
+      <td>${s.n}</td><td>${s.temp_c == null ? "–" : toT(s.temp_c).toFixed(1)}</td><td>${(s.offset >= 0 ? "+" : "") + s.offset.toFixed(3)}</td>
       <td><button class="danger" data-id="${s.id}">Delete</button></td>`;
     tb.appendChild(tr);
   }
@@ -407,6 +431,7 @@ function renderCal(c) {
 async function refresh() {
   try {
     const d = await api("/api/current");
+    if (d.temp_unit && d.temp_unit !== UNIT && !unitPending) { setUnit(d.temp_unit, false); return; }
     const s = d.sqm, t = d.tsl2591, e = d.environment;
     const live = t.available && !t.stale;
     $("dot").className = "dot " + (live ? "ok" : "stale");
@@ -427,11 +452,11 @@ async function refresh() {
     $("satTag").textContent = !t.available ? "no data" : !t.ok ? "not detected" : t.saturated ? "saturated" : "ok";
     $("satTag").className = "tag " + (t.ok && !t.saturated ? "good" : "warn");
 
-    $("temp").textContent = f1(e.temp_f);
-    $("tempAlt").textContent = e.temp_c == null ? "–" : `${e.temp_c.toFixed(1)} °C`;
+    $("temp").textContent = e.temp_c == null ? "–" : toT(e.temp_c).toFixed(1);
+    $("tempAlt").textContent = e.temp_c == null ? "–" : UNIT === "C" ? `${e.temp_f.toFixed(1)} °F` : `${e.temp_c.toFixed(1)} °C`;
     $("rh").textContent = e.rh == null ? "–" : `${e.rh.toFixed(1)} %`;
-    $("dp").textContent = e.dewpoint_f == null ? "–" : `${e.dewpoint_f.toFixed(1)} °F / ${e.dewpoint_c.toFixed(1)} °C`;
-    $("margin").textContent = e.dew_margin_c == null ? "–" : `${e.dew_margin_c.toFixed(1)} °C`;
+    $("dp").textContent = e.dewpoint_f == null ? "–" : `${toT(e.dewpoint_c).toFixed(1)} ${TU()}`;
+    $("margin").textContent = e.dew_margin_c == null ? "–" : `${dT(e.dew_margin_c).toFixed(1)} ${TU()}`;
     $("envAge").textContent = e.available ? age(e.age_s) : "–";
     $("dewTag").textContent = !e.available ? "no data" : !e.ok ? "not detected" : e.dew_risk ? "dew risk" : "dry";
     $("dewTag").className = "tag " + (e.ok && !e.dew_risk ? "good" : "warn");
@@ -639,7 +664,7 @@ function drawHistory() {
   if (!lastHist) return;
   const long = !!lastHist.long;
   $("histL").textContent = long ? "nightly median, Moon down, mag/arcsec² (left)" : "mag/arcsec² (left)";
-  $("histR").textContent = long ? "daily low–high band and mean, °F (right)" : "temperature °F (right)";
+  $("histR").textContent = long ? `daily low–high band and mean, ${TU()} (right)` : `temperature ${TU()} (right)`;
   if (long) drawLong(lastHist); else drawChart(lastHist);
 }
 function monthTicks(a, b, pw) {
@@ -658,12 +683,12 @@ function drawLong(h) {
   const N = h.nights, today = Math.floor(Date.now() / 1000 / DAY);
   const x0 = today - h.days, x1 = today + 0.5;
   const T = N.filter(n => n.temp_min_c != null), Q = N.filter(n => n.sqm_moonless_median != null);
-  const F = c => c == null ? null : cToF(c);
+  const F = c => c == null ? null : toT(c);
   plot($("chart"), {
     x0, x1, xTicks: monthTicks, items: N.map(n => ({ x: nightX(n.night), n })),
     empty: N.length ? null : "No nightly logs in this window yet.",
     tip: it => { const n = it.n; return `<b>${n.night}</b> (noon to noon)` +
-      (n.temp_min_c != null ? `<br>Low ${F(n.temp_min_c).toFixed(0)} °F, high ${F(n.temp_max_c).toFixed(0)} °F, mean ${F(n.temp_mean_c).toFixed(1)} °F` : "<br>No temperature") +
+      (n.temp_min_c != null ? `<br>Low ${F(n.temp_min_c).toFixed(0)} ${TU()}, high ${F(n.temp_max_c).toFixed(0)} ${TU()}, mean ${F(n.temp_mean_c).toFixed(1)} ${TU()}` : "<br>No temperature") +
       `<br>Sky, Moon down: ${f1(n.sqm_moonless_median, 2)}`; },
     yl: { range: niceRange(Q.map(n => n.sqm_moonless_median), 0.5), fmt: v => v.toFixed(2) },
     yr: { range: niceRange(T.flatMap(n => [F(n.temp_min_c), F(n.temp_max_c)]), 10), fmt: v => v.toFixed(0) },
@@ -719,7 +744,7 @@ function drawChart(h) {
     g.stroke(); g.lineWidth = 1;
   };
   series(sq, "mpsas", col("--chart"), "L");
-  series(en.map(p => ({ t: p.t, tf: cToF(p.temp_c) })), "tf", col("--chart2"), "R");
+  series(en.map(p => ({ t: p.t, tf: toT(p.temp_c) })), "tf", col("--chart2"), "R");
 }
 
 $("fRef").onsubmit = async ev => {
@@ -1048,7 +1073,7 @@ function drawTrends() {
     tr.dataset.night = n.night;
     tr.innerHTML = `<td>${n.night}</td><td>${(n.moon_illum * 100).toFixed(0)}%</td><td class="wide">${f1(n.dark_hours)}</td>
       <td>${f1(n.sqm_moonless_median, 2)}</td><td class="wide">${f1(n.sqm_dark_median, 2)}</td><td class="wide">${f1(n.sqm_best, 2)}</td>
-      <td class="wide">${n.temp_c == null ? "–" : cToF(n.temp_c).toFixed(1)}</td>
+      <td class="wide">${n.temp_c == null ? "–" : toT(n.temp_c).toFixed(1)}</td>
       <td>${g.fix_rows ? f1(g.h_spread_m, 1) + " m" : "no fix"}</td><td class="wide">${g.fix_rows ? f1(g.alt_m, 1) + " m" : "–"}</td>
       <td class="wide">${f1(g.sats, 1)}</td>`;
     tr.onclick = () => openNight(n.night, true);
@@ -1070,12 +1095,12 @@ function drawNight() {
   plot($("nSqm"), {
     x0, x1, xTicks: clockTicks, items, bands, empty: R.length ? null : "Pick a night.",
     tip: it => { const r = it.r; return `<b>${fmtClock(r.t)}</b><br>${f1(r.mpsas, 2)} mag/arcsec²` +
-      `<br>${r.temp_c == null ? "–" : cToF(r.temp_c).toFixed(1)} °F, ${f1(r.rh, 0)}% RH` +
+      `<br>${r.temp_c == null ? "–" : toT(r.temp_c).toFixed(1)} ${TU()}, ${f1(r.rh, 0)}% RH` +
       (r.sun_alt != null ? `<br>Sun ${r.sun_alt.toFixed(1)}°, Moon ${r.moon_alt.toFixed(1)}°` : ""); },
     yl: { range: niceRange(R.map(r => r.mpsas), 0.5), fmt: v => v.toFixed(2) },
-    yr: { range: niceRange(R.map(r => r.temp_c == null ? null : cToF(r.temp_c)), 2), fmt: v => v.toFixed(0) },
+    yr: { range: niceRange(R.map(r => r.temp_c == null ? null : toT(r.temp_c)), 2), fmt: v => v.toFixed(0) },
     series: [{ pts: R.map(r => [r.t, r.mpsas]), color: cssv("--chart"), gap: 180 },
-             { axis: "R", pts: R.map(r => [r.t, r.temp_c == null ? null : cToF(r.temp_c)]), color: cssv("--chart2"), gap: 180, width: 1.2 }]
+             { axis: "R", pts: R.map(r => [r.t, r.temp_c == null ? null : toT(r.temp_c)]), color: cssv("--chart2"), gap: 180, width: 1.2 }]
   });
 
   const F = R.filter(r => r.lat != null && r.lon != null);
@@ -1110,7 +1135,7 @@ function drawNight() {
     row("Median, Moon down", f1(n.sqm_moonless_median, 2)) + row("Median, all dark time", f1(n.sqm_dark_median, 2)) +
     row("Darkest (95th percentile)", f1(n.sqm_best, 2)) +
     row("Moon", `${(n.moon_illum * 100).toFixed(0)}% lit, ${n.moon_waxing ? "waxing" : "waning"}`) +
-    row("Temperature / RH", `${n.temp_c == null ? "–" : cToF(n.temp_c).toFixed(1) + " °F"} / ${f1(n.rh, 0)}%`) +
+    row("Temperature / RH", `${n.temp_c == null ? "–" : toT(n.temp_c).toFixed(1) + " " + TU()} / ${f1(n.rh, 0)}%`) +
     (g.fix_rows ? row("GPS fixes", `${g.fix_rows} of ${n.rows} min`) +
       row("Position", `${g.lat.toFixed(6)}, ${g.lon.toFixed(6)}`) +
       row("Wander (1σ horizontal / altitude)", `${f1(g.h_spread_m, 2)} m / ${f1(g.alt_spread_m, 2)} m`) +
