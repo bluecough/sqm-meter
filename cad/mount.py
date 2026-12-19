@@ -5,8 +5,9 @@ a vertical sheet-metal lip about 2 mm thick.
 
 Box frame: the base's own coordinates (underside at z = -F). Lip frame: the lip is the plane
 x = 0 (thickness LIP_T), its top edge along y at z = 0, metal below. The meter's long axis runs
-along the lip. The pod side (+x) is the high side, so the sky sensor leans toward the USB side
-(-x); turn the mount round on the lip to lean it the other way.
+along the lip. LEAN picks which way the sky sensor leans: "pod" puts the pod side (+x) low and
+the sensor leans toward it; "usb" is the mirror image. The clamp screws go in the jaw on the
+high side, where there's room for a screwdriver under the meter.
 """
 import math
 import numpy as np
@@ -15,6 +16,7 @@ import sqm_case as S
 from sqm_case import box, cyl, union, Manifold
 
 TILT_DEG  = 10.0     # tilt of the meter from level
+LEAN      = "pod"    # "pod": sensor leans toward the pod side (pod side low); "usb": the other way
 LIP_T     = 2.0      # sheet-metal lip thickness
 LIP_CLR   = 0.4      # slot clearance (slot = LIP_T + LIP_CLR)
 LIP_DEPTH = 18.0     # how far the slot goes down over the lip (the lip must be at least this tall)
@@ -32,7 +34,8 @@ EAR_HOLES = [(S.EAR_X[0], -S.W - 5.5), (S.EAR_X[0], S.IY + S.W + 5.5)]
 
 def tilt_transform():
     """4x4 matrix taking box-frame points to lip-frame points."""
-    a = math.radians(-TILT_DEG)                 # negative about +y: the +x (pod) side goes up
+    sgn = 1 if LEAN == "pod" else -1
+    a = math.radians(sgn * TILT_DEG)            # positive about +y: the +x (pod) side goes down
     R = np.array([[math.cos(a), 0, math.sin(a), 0], [0, 1, 0, 0], [-math.sin(a), 0, math.cos(a), 0], [0, 0, 0, 1]])
     T0 = np.eye(4); T0[:3, 3] = [-COM_X, -S.IY / 2, S.F + PAD_T]       # pad underside at COM_X -> origin
     M = R @ T0
@@ -80,14 +83,15 @@ def make_mount():
     web.append(Manifold.batch_hull([pad_strip(COM_X - hw, COM_X + hw, y0 + yo, y1 + yo),   # spine along the lip
                                     box(-hw, y0, top - 0.5, hw, y1, top)]))
     m = clamp + union(web) + pad
-    # clamp screws: M4 through the +x jaw, nut trapped in the jaw, slot open at the jaw's lower edge
+    # clamp screws: M4 through the jaw on the high side, nut trapped in it, slot open at its lower edge
+    side = -1 if LEAN == "pod" else 1          # high side: -x when the pod side is low
     zs = -LIP_DEPTH / 2
-    xn = slot_w / 2 + JAW_T / 2
+    xn = side * (slot_w / 2 + JAW_T / 2)
     nut_w = M4_NUT_AF + 0.3
     cut = []
     for ys in SCREW_Y:
         ys -= S.IY / 2
-        cut.append(Manifold.cylinder(JAW_T + 2, M4_HOLE / 2, M4_HOLE / 2, 32).rotate([0, 90, 0]).translate([slot_w / 2 - 0.5, ys, zs]))
+        cut.append(Manifold.cylinder(JAW_T + 2, M4_HOLE / 2, M4_HOLE / 2, 32).rotate([0, 90, 0]).translate([slot_w / 2 - 0.5 if side > 0 else -(slot_w / 2 - 0.5) - (JAW_T + 2), ys, zs]))
         cut.append(box(xn - (M4_NUT_T + 0.3) / 2, ys - nut_w / 2, -LIP_DEPTH - 1, xn + (M4_NUT_T + 0.3) / 2, ys + nut_w / 2, zs + nut_w / 2 / math.cos(math.radians(30)) - 0.3))
     return m - union(cut), M
 
@@ -106,6 +110,8 @@ def check(m, M):
     n = np.array(M[:3, :3]) @ np.array([0, 0, 1])
     print(f"sensor axis tilt {math.degrees(math.acos(n[2])):.1f}° from vertical, leaning toward {'-x (USB side)' if n[0] < 0 else '+x (pod side)'}")
     tube_top = M @ np.array([S.TUBE_C[0], S.TUBE_C[1], 75, 1])
+    lo = np.asarray(asm.to_mesh().vert_properties)[:, :3]
+    print(f"meter's lowest point {lo[:, 2].min():+.1f} mm vs the lip top, at x {lo[lo[:, 2].argmin(), 0]:+.1f} mm from the lip")
     print(f"tube top {tube_top[0]:+.1f} mm sideways from the lip; COM_X under lip")
     # printability, pad face down
     flip = m.rotate([0, 180 - TILT_DEG * 0, 0])

@@ -104,9 +104,9 @@ M3 × 10–14 mm; socket-head cap screws are too tall to sit flush.
 
 `mount_tilt_clamp.stl` bolts to the base's two mounting tabs, tilts the meter **10°**, and
 clamps onto a **vertical sheet-metal lip about 2 mm thick** (it needs at least 18 mm of lip).
-The meter's long side runs along the lip, with the lip under its centre of mass. The pod side
-sits high, so the sky sensor leans 10° toward the USB side; turn the mount round on the lip to
-lean it the other way.
+The meter's long side runs along the lip, with the lip under its centre of mass. The sky
+sensor leans 10° toward the pod side (the pod side sits low); turn the mount round on the lip to
+point it the other way, or set `LEAN = "usb"` in `cad/mount.py` for the mirror image.
 
 Hardware: 2× M4 × 16 bolts, washers and nuts (tabs to mount), 2× M4 × 12–16 bolts or thumb
 screws and 2× M4 nuts (clamp).
@@ -118,7 +118,7 @@ screws and 2× M4 nuts (clamp).
    the two clamp screws onto the metal (a washer or a dab of rubber under each tip spares the
    paint).
 
-Change `TILT_DEG`, `LIP_T` and `LIP_DEPTH` at the top of `cad/mount.py` for a different angle,
+Change `TILT_DEG`, `LEAN`, `LIP_T` and `LIP_DEPTH` at the top of `cad/mount.py` for a different angle,
 lip thickness or lip height, then run `python cad/mount.py`.
 
 ## Wiring (all 3.3 V logic)
