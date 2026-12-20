@@ -59,7 +59,8 @@ USBC_ZC = PCB_T + 1.65               # receptacle centre above PCB underside
 USB_PLUG_W, USB_PLUG_H = 12.0, 6.5   # plug body width and thickness, mm
 USB_PLUG_R = 2.0                     # its corner radius (half the thickness for a round-ended plug)
 BOOT_GRIP = 0.4                      # boot opening is this much smaller than the plug (squeeze)
-BOOT_FIT = -0.3                      # boot neck vs window size: negative = clearance (the flange bead seals)
+BOOT_FIT = -0.8                      # boot neck vs window size: negative = clearance (the flange bead seals;
+                                     # TPU prints ~0.5 mm fat, so the barb still catches)
 BOOT_WALL = 1.6                      # snout wall
 BOOT_SNOUT = 10.0                    # snout length outside the flange (hugs the plug body)
 BOOT_FL_W, BOOT_FL_T = 24.0, 1.2     # flange width and edge thickness (height follows from a 45-degree shoulder)
