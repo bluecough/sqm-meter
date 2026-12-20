@@ -294,9 +294,10 @@
         <th title="Share of the Moon's disc that is lit, at local midnight: 0% new Moon, 100% full Moon">Moon lit</th>
         <th class="wide" title="Hours with the Sun more than 18° below the horizon">Dark h</th>
         <th title="Median sky brightness while the Moon was below the horizon (mag/arcsec²)">SQM Moon down</th>
+        <th title="Bortle estimate from the Moon-down median">Bortle</th>
         <th class="wide" title="Median sky brightness over all dark time, Moon up or down">SQM all dark</th>
         <th class="wide" title="Darkest readings of the night (95th percentile)">Darkest</th><th class="wide">Temp <span class="tu">°F</span></th><th>GPS spread</th><th class="wide">Altitude</th><th class="wide">Sats</th></tr></thead>
-      <tbody><tr><td colspan="10" style="color:var(--dim)">Loading…</td></tr></tbody>
+      <tbody><tr><td colspan="11" style="color:var(--dim)">Loading…</td></tr></tbody>
     </table></div>
 
     <h3 class="row" style="justify-content:space-between">Night of <select id="tNight"></select></h3>
@@ -388,6 +389,20 @@
 <script>
 const $ = id => document.getElementById(id);
 const f1 = (v, d = 1) => v == null ? "–" : Number(v).toFixed(d);
+// Bortle estimate to one decimal, same edges as main.py (class k sits between the k-0.5 and k+0.5 edges)
+const BORTLE_EDGES = [[22.04, 1], [21.99, 1.5], [21.89, 2.5], [21.69, 3.5], [20.49, 4.5],
+                      [19.50, 5.5], [18.94, 6.5], [18.38, 7.5], [17.00, 8.5], [16.31, 9]];
+function bortle(m) {
+  if (m == null || !isFinite(m)) return null;
+  if (m >= BORTLE_EDGES[0][0]) return 1;
+  for (let i = 1; i < BORTLE_EDGES.length; i++) {
+    const [m0, b0] = BORTLE_EDGES[i - 1], [m1, b1] = BORTLE_EDGES[i];
+    if (m >= m1) return Math.round((b0 + (m0 - m) / (m0 - m1) * (b1 - b0)) * 10) / 10;
+  }
+  return 9;
+}
+const fB = m => { const b = bortle(m); return b == null ? "–" : b.toFixed(1); };
+const withB = (m, d = 2) => m == null ? "–" : `${Number(m).toFixed(d)} (Bortle ${fB(m)})`;
 // temperature units: the board stores the choice, so every device and Siri use the same
 let UNIT = "F", unitPending = false;
 const toT = c => UNIT === "C" ? c : c * 9 / 5 + 32;          // °C -> display units
@@ -741,7 +756,7 @@ function drawLong(h) {
     empty: N.length ? null : "No nightly logs in this window yet.",
     tip: it => { const n = it.n; return `<b>${n.night}</b> (noon to noon)` +
       (n.temp_min_c != null ? `<br>Low ${F(n.temp_min_c).toFixed(0)} ${TU()}, high ${F(n.temp_max_c).toFixed(0)} ${TU()}, mean ${F(n.temp_mean_c).toFixed(1)} ${TU()}` : "<br>No temperature") +
-      `<br>Sky, Moon down: ${f1(n.sqm_moonless_median, 2)}`; },
+      `<br>Sky, Moon down: ${withB(n.sqm_moonless_median)}`; },
     yl: { range: niceRange(Q.map(n => n.sqm_moonless_median), 0.5), fmt: v => v.toFixed(2) },
     yr: { range: niceRange(T.flatMap(n => [F(n.temp_min_c), F(n.temp_max_c)]), 10), fmt: v => v.toFixed(0) },
     series: [
@@ -752,51 +767,30 @@ function drawLong(h) {
   });
 }
 
+function histTicks(hours) {
+  const step = hours <= 1 ? 600 : hours <= 12 ? 3600 : hours <= 24 ? 3 * 3600 : 12 * 3600;
+  return (a, b) => { const out = [];
+    for (let t = Math.ceil(a / step) * step; t <= b; t += step) out.push({ x: t, label: fmtClock(t) });
+    return out; };
+}
 function drawChart(h) {
-  const cv = $("chart"), dpr = window.devicePixelRatio || 1;
-  cv._o = cv._pick = cv._hi = null;
-  const tipEl = cv.parentElement.querySelector(".tip"); if (tipEl) tipEl.style.display = "none";
-  const W = cv.clientWidth, H = cv.clientHeight;
-  cv.width = W * dpr; cv.height = H * dpr;
-  const g = cv.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
-  const css = getComputedStyle(document.body);
-  const col = n => css.getPropertyValue(n).trim();
-  const L = 44, R = 40, T = 10, B = 24, pw = W - L - R, ph = H - T - B;
   const now = Date.now() / 1000, t0 = now - h.hours * 3600;
-  const X = t => L + (t - t0) / (now - t0) * pw;
   const sq = h.sqm.filter(p => p.mpsas != null), en = h.environment;
-  g.font = "11px system-ui"; g.fillStyle = col("--dim"); g.strokeStyle = col("--line"); g.lineWidth = 1;
-  // time ticks
-  const step = h.hours <= 1 ? 600 : h.hours <= 12 ? 3600 : h.hours <= 24 ? 3 * 3600 : 12 * 3600;
-  for (let t = Math.ceil(t0 / step) * step; t <= now; t += step) {
-    const x = X(t); g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + ph); g.stroke();
-    const d = new Date(t * 1000);
-    g.fillText(d.getHours().toString().padStart(2, "0") + ":" + d.getMinutes().toString().padStart(2, "0"), x - 14, H - 6);
-  }
-  if (!sq.length && !en.length) { g.fillText("No data in this window yet.", L + 10, T + 20); return; }
-  const series = (pts, key, color, side) => {
-    if (!pts.length) return;
-    let lo = Math.min(...pts.map(p => p[key])), hi = Math.max(...pts.map(p => p[key]));
-    if (hi - lo < 0.5) { const m = (hi + lo) / 2; lo = m - 0.25; hi = m + 0.25; }
-    const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
-    const Y = v => T + (1 - (v - lo) / (hi - lo)) * ph;
-    g.fillStyle = color;
-    for (let i = 0; i <= 4; i++) {
-      const v = lo + (hi - lo) * i / 4, y = Y(v);
-      if (side === "L") { g.strokeStyle = col("--line"); g.beginPath(); g.moveTo(L, y); g.lineTo(L + pw, y); g.stroke(); }
-      g.fillText(v.toFixed(key === "mpsas" ? 2 : 1), side === "L" ? 4 : L + pw + 6, y + 4);
-    }
-    g.strokeStyle = color; g.lineWidth = 1.6; g.beginPath();
-    let prev = null;
-    for (const p of pts) {
-      const x = X(p.t), y = Y(p[key]);
-      if (prev && p.t - prev > 300) g.moveTo(x, y); else if (prev) g.lineTo(x, y); else g.moveTo(x, y);
-      prev = p.t;
-    }
-    g.stroke(); g.lineWidth = 1;
-  };
-  series(sq, "mpsas", col("--chart"), "L");
-  series(en.map(p => ({ t: p.t, tf: toT(p.temp_c) })), "tf", col("--chart2"), "R");
+  const S = new Map(sq.map(p => [Math.round(p.t / 60), p.mpsas])), E = new Map(en.map(p => [Math.round(p.t / 60), p.temp_c]));
+  const items = [...new Set([...S.keys(), ...E.keys()])].sort((a, b) => a - b)
+    .map(k => ({ x: k * 60, m: S.get(k), tc: E.get(k) }));
+  const temps = en.map(p => toT(p.temp_c));
+  plot($("chart"), {
+    x0: t0, x1: now, xTicks: histTicks(h.hours), items,
+    empty: sq.length || en.length ? null : "No data in this window yet.",
+    tip: it => `<b>${fmtClock(it.x)}</b>` +
+      (it.m != null ? `<br>${it.m.toFixed(2)} mag/arcsec²<br>Bortle ${fB(it.m)}` : "<br>No sky reading") +
+      (it.tc != null ? `<br>${toT(it.tc).toFixed(1)} ${TU()}` : ""),
+    yl: sq.length ? { range: niceRange(sq.map(p => p.mpsas), 0.5), fmt: v => v.toFixed(2) } : null,
+    yr: temps.length ? { range: niceRange(temps, 1), fmt: v => v.toFixed(1) } : null,
+    series: [{ pts: sq.map(p => [p.t, p.mpsas]), color: cssv("--chart"), gap: 300 },
+             { axis: "R", pts: en.map(p => [p.t, toT(p.temp_c)]), color: cssv("--chart2"), gap: 300 }]
+  });
 }
 
 $("fRef").onsubmit = async ev => {
@@ -1094,8 +1088,8 @@ function clockTicks(a, b, pw) {
 
 let tData = null, nData = null;
 function tipNight(n) {
-  return `<b>${n.night}</b><br>Moon down: ${f1(n.sqm_moonless_median, 2)}<br>All dark: ${f1(n.sqm_dark_median, 2)}` +
-    `<br>Darkest: ${f1(n.sqm_best, 2)}<br>Moon ${(n.moon_illum * 100).toFixed(0)}% ${n.moon_waxing ? "waxing" : "waning"}` +
+  return `<b>${n.night}</b><br>Moon down: ${withB(n.sqm_moonless_median)}<br>All dark: ${withB(n.sqm_dark_median)}` +
+    `<br>Darkest: ${withB(n.sqm_best)}<br>Moon ${(n.moon_illum * 100).toFixed(0)}% ${n.moon_waxing ? "waxing" : "waning"}` +
     (n.dark_hours != null ? `<br>Dark ${n.dark_hours.toFixed(1)} h, Moon down ${n.moonless_hours.toFixed(1)} h` : "");
 }
 function gpsRef(N) {
@@ -1170,12 +1164,12 @@ function drawTrends() {
 
   // table, newest first
   const tb = $("tTable").tBodies[0];
-  tb.innerHTML = N.length ? "" : '<tr><td colspan="10" style="color:var(--dim)">No nights logged yet.</td></tr>';
+  tb.innerHTML = N.length ? "" : '<tr><td colspan="11" style="color:var(--dim)">No nights logged yet.</td></tr>';
   for (const n of [...N].reverse()) {
     const tr = document.createElement("tr"), g = n.gps;
     tr.dataset.night = n.night;
     tr.innerHTML = `<td>${n.night}</td><td>${(n.moon_illum * 100).toFixed(0)}%</td><td class="wide">${f1(n.dark_hours)}</td>
-      <td>${f1(n.sqm_moonless_median, 2)}</td><td class="wide">${f1(n.sqm_dark_median, 2)}</td><td class="wide">${f1(n.sqm_best, 2)}</td>
+      <td>${f1(n.sqm_moonless_median, 2)}</td><td>${fB(n.sqm_moonless_median)}</td><td class="wide">${f1(n.sqm_dark_median, 2)}</td><td class="wide">${f1(n.sqm_best, 2)}</td>
       <td class="wide">${n.temp_c == null ? "–" : toT(n.temp_c).toFixed(1)}</td>
       <td>${g.fix_rows ? f1(g.h_spread_m, 1) + " m" : "no fix"}</td><td class="wide">${g.fix_rows ? f1(g.alt_m, 1) + " m" : "–"}</td>
       <td class="wide">${f1(g.sats, 1)}</td>`;
@@ -1197,7 +1191,7 @@ function drawNight() {
   const items = R.map(r => ({ x: r.t, r }));
   plot($("nSqm"), {
     x0, x1, xTicks: clockTicks, items, bands, empty: R.length ? null : "Pick a night.",
-    tip: it => { const r = it.r; return `<b>${fmtClock(r.t)}</b><br>${f1(r.mpsas, 2)} mag/arcsec²` +
+    tip: it => { const r = it.r; return `<b>${fmtClock(r.t)}</b><br>${f1(r.mpsas, 2)} mag/arcsec²` + (r.mpsas != null ? `<br>Bortle ${fB(r.mpsas)}` : "") +
       `<br>${r.temp_c == null ? "–" : toT(r.temp_c).toFixed(1)} ${TU()}, ${f1(r.rh, 0)}% RH` +
       (r.sun_alt != null ? `<br>Sun ${r.sun_alt.toFixed(1)}°, Moon ${r.moon_alt.toFixed(1)}°` : ""); },
     yl: { range: niceRange(R.map(r => r.mpsas), 0.5), fmt: v => v.toFixed(2) },
@@ -1235,8 +1229,8 @@ function drawNight() {
     row("Logged", `${R.length} min, ${R.length ? fmtClock(R[0].t) + "–" + fmtClock(R[R.length - 1].t) : "–"}`) +
     (n.dark_hours != null ? row("Astronomical darkness", `${n.dark_hours.toFixed(1)} h, Moon down ${n.moonless_hours.toFixed(1)} h`)
                           : row("Astronomical darkness", "unknown (no location yet)")) +
-    row("Median, Moon down", f1(n.sqm_moonless_median, 2)) + row("Median, all dark time", f1(n.sqm_dark_median, 2)) +
-    row("Darkest (95th percentile)", f1(n.sqm_best, 2)) +
+    row("Median, Moon down", withB(n.sqm_moonless_median)) + row("Median, all dark time", withB(n.sqm_dark_median)) +
+    row("Darkest (95th percentile)", withB(n.sqm_best)) +
     row("Moon", `${(n.moon_illum * 100).toFixed(0)}% lit, ${n.moon_waxing ? "waxing" : "waning"}`) +
     row("Temperature / RH", `${n.temp_c == null ? "–" : toT(n.temp_c).toFixed(1) + " " + TU()} / ${f1(n.rh, 0)}%`) +
     (g.fix_rows ? row("GPS fixes", `${g.fix_rows} of ${n.rows} min`) +
@@ -1258,7 +1252,7 @@ async function loadTrends() {
   try { tData = await api(`/api/trends?nights=${$("tNights").value}`); }
   catch (e) {
     const why = e.message === OLD_APP ? OLD_APP : "Couldn't load trends: " + e.message;
-    $("tTable").tBodies[0].innerHTML = `<tr><td colspan="10" style="color:var(--bad)">${why}</td></tr>`;
+    $("tTable").tBodies[0].innerHTML = `<tr><td colspan="11" style="color:var(--bad)">${why}</td></tr>`;
     return;
   }
   const sel = $("tNight"), keep = sel.value;
