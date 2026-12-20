@@ -66,11 +66,12 @@ Measure your boards first and adjust: `USBC_YC`, `TSL_BW` / `TSL_BH` / `TSL_CHIP
 | Arduino Modulino Thermo | temperature and humidity, in the vented pod | |
 | NEO-7M GPS module | position and time, on Serial1 (D0/D1) | [Amazon](https://www.amazon.com/dp/B0GYPF89XL) |
 | Helix GNSS antenna, SMA | sits on the lid over the bulkhead | [Amazon](https://www.amazon.com/dp/B0FPKPBW7G) |
+| Window: 20 mm × 1 mm IR-cut filter glass (650 nm, AR coated) | protects the sensor and blocks near-infrared, like the filter in a commercial SQM | [Amazon](https://www.amazon.com/dp/B07P1BYM6W) |
 
 Also:
 
 - M3 self-tapping screws: 4× lid, button head, 10–14 mm (into the inside corner lugs), 4× UNO Q, 4× Modulino, 2× panel roof
-- 20 mm round glass, 1 mm thick (window); set `GLASS_D` / `GLASS_T` in `cad/sqm_case.py` for other sizes
+- Other window glass sizes: set `GLASS_D` / `GLASS_T` in `cad/sqm_case.py`
 - SMA female bulkhead → right-angle SMA male pigtail, RG316, 10–15 cm
 - Qwiic cable (Modulino), Dupont F-F jumpers (TSL2591, GPS)
 
@@ -470,6 +471,9 @@ installed, the app falls back to built-in Astronomical Almanac formulas (about 0
 Moon), and you can also put a `de421.bsp` file in the app's `python` folder yourself.
 
 ## Calibrate
+
+Fit the window glass before calibrating: the IR-cut filter changes how much light reaches the
+sensor, so a calibration made without it (or with a different glass) doesn't carry over.
 
 1. Cap the tube, wait 5 min, then **Measure dark** on the web page.
 2. On a clear moonless night, beside a reference SQM at zenith, enter its reading under
