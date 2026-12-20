@@ -5,7 +5,7 @@ installed (python/requirements.txt), accurate to milliarcseconds. Until then, or
 loaded, low-precision Astronomical Almanac formulas are used: about 0.3 degree for the Moon,
 0.01 degree for the Sun and 0.2 percentage points of illumination.
 """
-import csv, math, os, statistics, threading
+import csv, math, os, statistics, threading, time
 from datetime import datetime, timezone
 
 RAD = math.pi / 180
@@ -165,7 +165,7 @@ def _f(x):
 def read_rows(path, to_mpsas):
     """Rows of one nightly file; mpsas recomputed from raw_norm with today's calibration so
     nights logged before a calibration change stay comparable."""
-    out = []
+    out, late = {}, time.time() + 120     # a row stamped in the future was misdated
     with open(path, newline="", errors="replace") as f:
         # drop NUL bytes: a power cut can leave zeros before the next appended row
         for row in csv.DictReader(line.replace("\0", "") for line in f):
@@ -173,14 +173,18 @@ def read_rows(path, to_mpsas):
                 t = datetime.fromisoformat(row["utc"].replace("Z", "+00:00")).timestamp() + 30
             except (KeyError, ValueError, AttributeError):
                 continue
+            if t > late:
+                continue
             rn = _f(row.get("raw_norm"))
             m = to_mpsas(rn) if rn is not None else _f(row.get("mpsas"))
-            out.append({"t": t, "mpsas": m, "logged_mpsas": _f(row.get("mpsas")),
+            out[round(t)] = {"t": t, "mpsas": m, "logged_mpsas": _f(row.get("mpsas")),
                         "temp_c": _f(row.get("temp_c")), "rh": _f(row.get("rh")),
                         "lat": _f(row.get("gps_lat")), "lon": _f(row.get("gps_lon")),
                         "alt": _f(row.get("gps_alt_m")), "sats": _f(row.get("gps_sats")),
-                        "hdop": _f(row.get("gps_hdop"))})
-    return out
+                        "hdop": _f(row.get("gps_hdop"))}
+    # one row per minute, in time order: if the clock was ever misread the same minute can
+    # appear twice or out of order; the row written last is the one kept
+    return [out[k] for k in sorted(out)]
 
 def _site(rows, fallback):
     lat = [r["lat"] for r in rows if r["lat"] is not None]

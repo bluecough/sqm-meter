@@ -424,7 +424,7 @@ def log_lines(f):
 
 def seed_history():
     """After a restart, refill the history chart (SQM and temperature) from the logs."""
-    since = wallclock() - HIST_S
+    since, late = wallclock() - HIST_S, wallclock() + 120
     sq, en = {}, {}
     for name in sorted(n for n in os.listdir(LOG_DIR) if NIGHT_RE.match(n))[-4:]:
         try:
@@ -434,7 +434,7 @@ def seed_history():
                         t = _ts(row["utc"]) + 30
                     except (KeyError, ValueError, AttributeError):
                         continue                  # one damaged row, not the whole night
-                    if t < since:
+                    if t < since or t > late:          # a future stamp was misdated
                         continue
                     rn, tc, rh = _num(row.get("raw_norm")), _num(row.get("temp_c")), _num(row.get("rh"))
                     if rn is not None:

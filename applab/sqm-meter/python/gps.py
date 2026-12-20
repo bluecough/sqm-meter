@@ -117,6 +117,12 @@ class GPS:
             v = [o for t, o in self.time_samples if now - t < window_s]
         return statistics.median(v) if len(v) >= 3 else None
 
+    def time_offsets(self, window_s=60):
+        """The recent GPS-minus-system offsets, one per valid RMC sentence."""
+        now = time.time()
+        with self.lock:
+            return [o for t, o in self.time_samples if now - t < window_s]
+
     def view(self):
         with self.lock:
             s = dict(self.s)

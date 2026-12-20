@@ -665,7 +665,7 @@ function renderLT(t, l) {
   $("locXY").textContent = u ? `${u.lat.toFixed(4)}, ${u.lon.toFixed(4)}` : "–";
   $("clkUse").textContent = t.corrected ? `corrected ${secs(t.applied_offset_s)} from ${t.source}`
     : t.source === "system" ? "board clock (no GPS time or NTP yet)" : `board clock, checked against ${t.source}`;
-  $("clkGps").textContent = t.gps_offset_s == null ? "no valid GPS time" : secs(t.gps_offset_s);
+  $("clkGps").textContent = t.gps_offset_s != null ? secs(t.gps_offset_s) : (t.gps_note || "no valid GPS time");
   $("clkNtp").title = t.ntp_error || "";
   $("clkNtp").textContent = t.ntp_offset_s == null ? (t.ntp_error ? (t.ntp_server ? "board can't reach it (hover for details)" : "off") : "checking…")
     : `${secs(t.ntp_offset_s)} · ${t.ntp_server}${t.ntp_method === "web" ? " (web clock, NTP blocked)" : ""}, ${age(t.ntp_age_s)} ago`;

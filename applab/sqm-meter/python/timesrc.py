@@ -8,6 +8,9 @@ timestamp it writes until the clock catches up.
 import email.utils, socket, statistics, struct, threading, time, urllib.request
 
 TOLERANCE_S = 2.0          # leave the system clock alone when it is this close
+GPS_MIN_N = 20             # GPS time is used after this many valid fixes in a minute...
+GPS_MAX_SPREAD_S = 1.0     # ...that agree with each other to this...
+GPS_NTP_AGREE_S = 5.0      # ...and with a fresh NTP check (when there is one) to this
 NTP_EPOCH = 2208988800     # 1900-01-01 to 1970-01-01
 NTP_EVERY_S = 15 * 60
 NTP_RETRY_S = 60
@@ -60,13 +63,29 @@ class Clock:
         self.browser = []                     # (system time, offset) from open web pages
         self.lock = threading.Lock()
         self.wake = threading.Event()
+        self.gps_note = None                  # why GPS time is being ignored, if it is
 
     def now(self):
         return time.time() + self.applied
 
     # --- reference offsets (reference time minus system time)
     def gps_offset(self):
-        return self.gps.time_offset()
+        """GPS time minus system time, only once it is steady: a receiver that has just found
+        its first fix can briefly report a wrong time, and one bad jump would misdate the logs."""
+        v = self.gps.time_offsets(60)
+        if len(v) < GPS_MIN_N:
+            self.gps_note = "waiting for a steady GPS time" if v else None
+            return None
+        med = statistics.median(v)
+        if max(v) - min(v) > GPS_MAX_SPREAD_S:
+            self.gps_note = f"GPS time is jumping around ({max(v) - min(v):.0f} s spread); not used"
+            return None
+        n = self.ntp_offset()
+        if n is not None and abs(med - n) > GPS_NTP_AGREE_S:
+            self.gps_note = f"GPS time is {med - n:+.0f} s off network time; not used"
+            return None
+        self.gps_note = None
+        return med
 
     def ntp_offset(self):
         n = self.ntp
@@ -147,7 +166,7 @@ class Clock:
         ok_at = n.get("ok_at")
         return {"source": self.source, "applied_offset_s": r(self.applied),
                 "corrected": abs(self.applied) > 0, "tolerance_s": TOLERANCE_S,
-                "gps_offset_s": r(g), "ntp_server": n.get("server", self.server_fn()),
+                "gps_offset_s": r(g), "gps_note": self.gps_note, "ntp_server": n.get("server", self.server_fn()),
                 "ntp_offset_s": r(n.get("offset_s")) if ok_at else None,
                 "ntp_delay_s": r(n.get("delay_s")) if ok_at else None,
                 "ntp_stratum": n.get("stratum") if ok_at else None,
