@@ -276,12 +276,18 @@ def to_mpsas(rn):
     u = uncal_mpsas(rn)
     return u + current_offset() if u is not None else None
 
+# Bortle class boundaries in mag/arcsec² (class k is between the k-0.5 and k+0.5 edges).
+BORTLE_EDGES = [(22.04, 1.0), (21.99, 1.5), (21.89, 2.5), (21.69, 3.5), (20.49, 4.5),
+                (19.50, 5.5), (18.94, 6.5), (18.38, 7.5), (17.00, 8.5), (16.31, 9.0)]
+
 def bortle(m):
-    for lim, cls in ((21.99, 1), (21.89, 2), (21.69, 3), (20.49, 4), (19.50, 5),
-                     (18.94, 6), (18.38, 7), (17.00, 8)):
-        if m > lim:
-            return cls
-    return 9
+    """Bortle estimate to one decimal, linear within each class; rounds to the usual whole class."""
+    if m >= BORTLE_EDGES[0][0]:
+        return 1.0
+    for (m0, b0), (m1, b1) in zip(BORTLE_EDGES, BORTLE_EDGES[1:]):
+        if m >= m1:
+            return round(b0 + (m0 - m) / (m0 - m1) * (b1 - b0), 1)
+    return 9.0
 
 def nelm(m):
     return 7.93 - 5 * math.log10(10 ** (4.316 - m / 5) + 1)

@@ -471,7 +471,7 @@ async function refresh() {
 
     $("mpsas").textContent = s.available ? (s.below_dark_floor ? "dark" : f1(s.mpsas, 2)) : "–";
     $("err").textContent = s.err == null ? "–" : `±${s.err.toFixed(3)}`;
-    $("bortle").textContent = s.bortle ?? "–";
+    $("bortle").textContent = s.bortle != null ? s.bortle.toFixed(1) : "–";
     $("nelm").textContent = f1(s.nelm);
     $("uncal").textContent = f1(s.mpsas_uncal, 2);
     $("cs").textContent = s.available ? `${s.counts} / ${s.samples}` : "–";
