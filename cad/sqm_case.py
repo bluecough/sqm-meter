@@ -54,6 +54,16 @@ BX, BY = 1.5, 2.5 + GPS_BAY       # UNO Q offset from inner walls (x = USB-C wal
 USBC_YC = 38.5
 USBC_WIN_W, USBC_WIN_H = 14.0, 8.0   # window big enough for a plug's overmould
 USBC_ZC = PCB_T + 1.65               # receptacle centre above PCB underside
+# TPU boot that seals the USB-C window around the cable's plug (usb_boot_TPU.stl).
+# MEASURE the moulded plastic body of YOUR cable's USB-C plug (not the metal tip) and set:
+USB_PLUG_W, USB_PLUG_H = 12.0, 6.5   # plug body width and thickness, mm
+USB_PLUG_R = 2.0                     # its corner radius (half the thickness for a round-ended plug)
+BOOT_GRIP = 0.4                      # boot opening is this much smaller than the plug (squeeze)
+BOOT_FIT = 0.3                       # boot neck is this much bigger than the window (press fit)
+BOOT_WALL = 1.6                      # snout wall
+BOOT_SNOUT = 10.0                    # snout length outside the flange (hugs the plug body)
+BOOT_FL_W, BOOT_FL_T = 24.0, 1.2     # flange width and edge thickness (height follows from a 45-degree shoulder)
+BOOT_BARB = 0.5                      # catch behind the wall's inner face
 
 IX = BX + BRD_L + 2.5     # inner length
 IY = BY + BRD_W + 7.6     # inner width: UNO Q edge clears the +Y corner lugs so it drops straight in
@@ -552,6 +562,46 @@ def make_cap():
         cut.append(cyl((so + 0.35) * math.cos(math.radians(a)), (so + 0.35) * math.sin(math.radians(a)), w["z_lb"] - 1, zp1 - 0.5, 0.9))
     return cap - union(cut)
 
+def rrect(w, h, z0, z1, r):
+    """Rounded rectangle slab centred on the z axis."""
+    return rbox(-w / 2, -h / 2, z0, w / 2, h / 2, z1, r)
+
+def make_usb_boot():
+    """TPU boot for the USB-C window, in print orientation: snout tip on the bed (z = 0),
+    flange's wall face at z = BOOT_SNOUT + BOOT_FL_T + chamfer, neck and barb above it.
+    Print +y is up when fitted, so the rain hood sits over the top of the snout."""
+    ow, oh = USB_PLUG_W - BOOT_GRIP, USB_PLUG_H - BOOT_GRIP          # opening
+    orr = max(0.3, USB_PLUG_R - BOOT_GRIP / 2)
+    sw, sh, sr = ow + 2 * BOOT_WALL, oh + 2 * BOOT_WALL, orr + BOOT_WALL   # snout outside
+    nw, nh = USBC_WIN_W + BOOT_FIT, USBC_WIN_H + BOOT_FIT              # neck in the window
+    d = (BOOT_FL_W - sw) / 2                                            # 45-degree shoulder run
+    fw, fh, fr = sw + 2 * d, sh + 2 * d, sr + d                         # flange = snout outline offset by d
+    z_f0 = BOOT_SNOUT + d                                               # flange straight edge starts
+    z_wall = z_f0 + BOOT_FL_T                                           # wall-side face of the flange
+    z_in = z_wall + W                                                   # wall's inner face
+    parts = [
+        rrect(sw, sh, 0, BOOT_SNOUT + 0.01, sr),                        # snout
+        Manifold.batch_hull([rrect(sw, sh, BOOT_SNOUT, BOOT_SNOUT + 0.01, sr),   # 45-degree shoulder
+                             rrect(fw, fh, z_f0, z_f0 + 0.01, fr)]),
+        rrect(fw, fh, z_f0, z_wall, fr),                                # flange
+        rrect(nw, nh, z_wall - 0.01, z_in + 0.01, 0.5),                 # neck (press fit in the window)
+        Manifold.batch_hull([rrect(nw + 2 * BOOT_BARB, nh + 2 * BOOT_BARB, z_in, z_in + 0.15, 0.8),
+                             rrect(nw - 0.6, nh - 0.6, z_in + 1.0, z_in + 1.01, 0.5)]),   # barb, lead-in on top
+    ]
+    # sealing bead on the flange's wall face, around the neck
+    bw, bh = (nw + fw) / 2, (nh + fh) / 2
+    parts.append(rrect(bw + 0.8, bh + 0.8, z_wall - 0.01, z_wall + 0.35, fr / 2 + 0.4)
+                 - rrect(bw - 0.8, bh - 0.8, z_wall - 1, z_wall + 1, fr / 2 - 0.4))
+    # rain hood over the top half of the snout, open underneath so water drains
+    g = 1.5
+    hw, hh, hr = sw + 2 * g, sh + 2 * g, sr + g
+    hood = (rrect(hw + 2 * 1.4, hh + 2 * 1.4, 0, BOOT_SNOUT + d, hr + 1.4)
+            - rrect(hw, hh, -1, BOOT_SNOUT + d, hr)
+            - box(-fw, -fh, -1, fw, -1.0, BOOT_SNOUT + d + 1))
+    parts.append(hood)
+    boot = union(parts) - rrect(ow, oh, -1, z_in + 2, orr)
+    return boot, z_wall
+
 def make_gasket():
     """Flat ring with a trapezoid bead directly under the cap's pads."""
     base = cyl(0, 0, 0, GASKET_BASE, WINDOW_D / 2 - 0.2) - cyl(0, 0, -1, GASKET_BASE + 1, GASKET_ID / 2)
@@ -572,6 +622,7 @@ if __name__ == "__main__":
     # window cap printed upside down (dew-shield rim on the bed)
     save(make_cap().mirror([0, 0, 1]).translate([0, 0, win_geometry()["z_top"]]), "window_cap.stl")
     save(make_gasket(), "window_gasket_TPU.stl")
+    save(make_usb_boot()[0], "usb_boot_TPU.stl")
     # panel printed outer face down: rotate so +X (outer face) becomes the bed
     panel = make_panel().rotate([0, 90, 0])
     save(panel.translate([0, 0, -panel.bounding_box()[2]]), "thermo_panel.stl")

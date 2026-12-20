@@ -40,6 +40,7 @@ stl/                     print files, rebuilt by GitHub Actions from cad/sqm_cas
 | `tube_gasket_TPU.stl` | TPU (AMS) | Flat, bead up, 0.1 mm layers, 100 % infill |
 | `window_cap.stl` | Black ASA or PETG | As exported (upside down, dew-shield rim on the bed), no supports, 0.12–0.16 mm layers |
 | `window_gasket_TPU.stl` | TPU (AMS) | Flat, bead up, 0.1 mm layers, 100 % infill |
+| `usb_boot_TPU.stl` | TPU (AMS) | Rain boot for the USB-C window. As exported (snout tip on the bed), no supports, 0.16 mm layers, 3 walls, 100 % infill |
 | `mount_tilt_clamp.stl` | ASA or PETG | Optional tilt mount. As exported (pad face down, clamp up), no supports, 4 walls, 40 % infill |
 
 The STLs are generated, not hand-edited. To change a dimension, edit the parameters at the
@@ -52,7 +53,8 @@ python3 cad/sqm_case.py        # writes the STLs next to the script
 ```
 
 Measure your boards first and adjust: `USBC_YC`, `TSL_BW` / `TSL_BH` / `TSL_CHIP_DX` /
-`TSL_CHIP_DY`, `GPS_L` / `GPS_W` / `GPS_SO_H`, `GLASS_D` / `GLASS_T`, `WB_CLR` / `WB_RAMP` (window cap fit), `GASKET_BEAD`.
+`TSL_CHIP_DY`, `GPS_L` / `GPS_W` / `GPS_SO_H`, `GLASS_D` / `GLASS_T`, `WB_CLR` / `WB_RAMP` (window cap fit), `GASKET_BEAD`,
+`USB_PLUG_W` / `USB_PLUG_H` (the plastic body of your USB-C cable's plug, for the rain boot).
 
 ## Hardware
 
@@ -100,6 +102,26 @@ The lid sits on a tongue along the top of the base walls and is held by 4 screws
 inside corner lugs. The holes are counterbored (6.2 mm wide, 2.2 mm deep) so M3 button-head
 (ISO 7380) or low pan-head screws sit below the lid top and the GPS antenna sits flat. Use
 M3 × 10–14 mm; socket-head cap screws are too tall to sit flush.
+
+## USB-C rain boot
+
+`usb_boot_TPU.stl` closes the USB-C window around the cable. Its neck presses into the 14 × 8 mm
+window and a small barb clicks in behind the wall; the flange (with a sealing bead) sits on the
+outside of the wall, a 10 mm snout grips the plastic body of the plug, and a hood over the top of
+the snout keeps rain off the joint. The hood is open underneath so water drains out.
+
+The opening is sized for a plug body of `USB_PLUG_W` × `USB_PLUG_H` (default 12.0 × 6.5 mm), made
+0.4 mm smaller so it squeezes. Measure the moulded plastic part of your cable's plug (not the
+metal tip) with calipers, set the two values in `cad/sqm_case.py` and rebuild. The plug body
+needs to stick out of the wall at least 10 mm, which most cables do.
+
+1. With no cable in it, push the boot's neck into the window from outside, hood **up**, until
+   the barb clicks behind the wall and the flange sits flat on the wall.
+2. Push the cable's plug through the boot and into the UNO Q. Unplugging leaves the boot in place.
+3. Let the cable hang down from the boot in a loop (a drip loop) before it goes anywhere, so water
+   runs off the bottom of the loop and not along the cable into the boot.
+
+It keeps rain out; it isn't made to be submerged.
 
 ## Tilt mount (optional)
 
