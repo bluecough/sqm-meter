@@ -40,6 +40,7 @@ stl/                     print files, rebuilt by GitHub Actions from cad/sqm_cas
 | `tube_gasket_TPU.stl` | TPU (AMS) | Flat, bead up, 0.1 mm layers, 100 % infill |
 | `window_cap.stl` | Black ASA or PETG | As exported (upside down, dew-shield rim on the bed), no supports, 0.12–0.16 mm layers |
 | `window_gasket_TPU.stl` | TPU (AMS) | Flat, bead up, 0.1 mm layers, 100 % infill |
+| `tube_boot_TPU.stl` | TPU (AMS) | Rain boot over the tube's twist-lock. As exported (skirt rim on the bed), no supports, 0.16 mm layers, 3 walls |
 | `usb_boot_TPU.stl` | TPU (AMS) | Rain boot for the USB-C window. As exported (snout tip on the bed), no supports, 0.16 mm layers, 3 walls, 100 % infill |
 | `mount_tilt_clamp.stl` | ASA or PETG | Optional tilt mount. As exported (pad face down, clamp up), no supports, 4 walls, 40 % infill |
 
@@ -102,6 +103,23 @@ The lid sits on a tongue along the top of the base walls and is held by 4 screws
 inside corner lugs. The holes are counterbored (6.2 mm wide, 2.2 mm deep) so M3 button-head
 (ISO 7380) or low pan-head screws sit below the lid top and the GPS antenna sits flat. Use
 M3 × 10–14 mm; socket-head cap screws are too tall to sit flush.
+
+## FOV tube rain boot
+
+`tube_boot_TPU.stl` keeps rain out of the tube's twist-lock. Without it, water can run in through
+the three entry gaps in the lid collar and sit around the flange. The boot's skirt stretches over the
+outside of the lid collar, a 45-degree roof covers the gaps and sheds water outward, and a sleeve
+at the top seals on the tube body. The boot stays put on the lid; the tube turns inside it.
+
+1. Fit the tube in the lid and twist it locked as usual, with the window cap **off**.
+2. Slide the boot down over the top of the tube (the sleeve stretches over the window collar at the
+   top), then push the skirt down over the lid collar until it sits on the lid.
+3. Put the window cap back on.
+
+To take the tube out, peel the skirt off the lid collar first, then twist the tube out (the boot
+can stay on it). The boot's outside is only about 0.5 mm from the GPS antenna, so if your antenna
+is wider than 27.5 mm, check that it clears. It sits well below the tube top, out of the sensor's
+view.
 
 ## USB-C rain boot
 

@@ -65,6 +65,13 @@ BOOT_WALL = 1.6                      # snout wall
 BOOT_SNOUT = 10.0                    # snout length outside the flange (hugs the plug body)
 BOOT_FL_W, BOOT_FL_T = 24.0, 1.2     # flange width and edge thickness (height follows from a 45-degree shoulder)
 BOOT_BARB = 0.35                     # catch behind the wall's inner face (squeezes through the window)
+# TPU rain boot over the tube's twist-lock collar (tube_boot_TPU.stl): grips the lid collar's
+# outside, roofs it over at 45 degrees and seals onto the tube body with a sleeve.
+TBOOT_GRIP = 0.3                     # skirt inner radius this much under the collar's outer radius
+TBOOT_WALL = 1.2                     # skirt and roof wall (kept thin: the GPS antenna stands close by)
+TBOOT_SLEEVE_GRIP = 0.3              # sleeve inner radius this much under the tube's
+TBOOT_SLEEVE_H = 5.0                 # sleeve height on the tube body
+TBOOT_ROOF_CLR = 0.8                 # roof underside clearance over the collar top
 
 IX = BX + BRD_L + 2.5     # inner length
 IY = BY + BRD_W + 7.6     # inner width: UNO Q edge clears the +Y corner lugs so it drops straight in
@@ -603,6 +610,25 @@ def make_usb_boot():
     boot = union(parts) - rrect(ow, oh, -1, z_in + 2, orr)
     return boot, z_wall
 
+def make_tube_boot():
+    """Rain boot for the tube's bayonet collar, as fitted with z = 0 at the lid top (prints that
+    way up: skirt rim on the bed, 45-degree roof, sleeve on top). It stays put while the tube turns."""
+    r_si = BAY_RCO - TBOOT_GRIP                       # skirt inner (stretches over the collar)
+    r_so = r_si + TBOOT_WALL
+    r_vi = TUBE_RO - TBOOT_SLEEVE_GRIP                # sleeve inner (seals on the tube body)
+    r_vo = r_vi + TBOOT_WALL + 0.4
+    z_r0 = BAY_LIP_TOP - LID_TOP + TBOOT_ROOF_CLR     # roof underside at the skirt
+    t45 = TBOOT_WALL * math.sqrt(2)                   # vertical thickness of a 45-degree wall
+    z_r1 = z_r0 + (r_si - r_vo)                       # roof underside reaches the sleeve
+    z_top = z_r1 + t45 + TBOOT_SLEEVE_H
+    skirt = cyl(0, 0, 0, z_r0 + t45, r_so)
+    roof = cyl(0, 0, z_r0 + t45 - 0.01, z_r1 + t45, r_so, r_vo)      # outside of the 45-degree roof
+    sleeve = cyl(0, 0, z_r1 + t45 - 0.01, z_top, r_vo)
+    hollow = (cyl(0, 0, -1, z_r0, r_si)                                # over the collar
+              + cyl(0, 0, z_r0 - 0.01, z_r0 + (r_si - r_vi), r_si, r_vi)   # under the roof, 45 degrees
+              + cyl(0, 0, -1, z_top + 1, r_vi))                        # round the tube
+    return (skirt + roof + sleeve) - hollow
+
 def make_gasket():
     """Flat ring with a trapezoid bead directly under the cap's pads."""
     base = cyl(0, 0, 0, GASKET_BASE, WINDOW_D / 2 - 0.2) - cyl(0, 0, -1, GASKET_BASE + 1, GASKET_ID / 2)
@@ -624,6 +650,7 @@ if __name__ == "__main__":
     save(make_cap().mirror([0, 0, 1]).translate([0, 0, win_geometry()["z_top"]]), "window_cap.stl")
     save(make_gasket(), "window_gasket_TPU.stl")
     save(make_usb_boot()[0], "usb_boot_TPU.stl")
+    save(make_tube_boot(), "tube_boot_TPU.stl")
     # panel printed outer face down: rotate so +X (outer face) becomes the bed
     panel = make_panel().rotate([0, 90, 0])
     save(panel.translate([0, 0, -panel.bounding_box()[2]]), "thermo_panel.stl")
