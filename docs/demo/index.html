@@ -1,0 +1,1442 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SQM meter demo</title>
+<meta name="claude:search" content="A working copy of a DIY sky quality meter's web page, filled with two years of simulated readings. It shows live sky brightness, Bortle class, temperature, humidity and GPS, history charts, nightly trends with Moon and twilight, and calibration controls, in dark, light or red night mode. Similar to a Unihedron SQM dashboard.">
+<script>
+// Demo mode: answers the page's API calls from recorded simulator data; nothing reaches a board.
+{
+  const _fetch = window.fetch.bind(window), _D = Date;
+  const data = _fetch("demo.json").then(r => r.json());
+  let shift = 0, t0 = _D.now(), unit = "F";
+  data.then(d => { const c = d.current[d.current.length - 1]; shift = Date.parse(c.utc) - _D.now(); });
+  class FakeDate extends _D {
+    constructor(...a) { if (a.length) super(...a); else super(_D.now() + shift); }
+    static now() { return _D.now() + shift; }
+  }
+  window.Date = FakeDate;
+  const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json" } });
+  const NOPE = "This is a demo with simulated data, so nothing is changed or saved.";
+  window.fetch = async (input, init = {}) => {
+    const url = new URL(typeof input === "string" ? input : input.url, location.href);
+    const post = (init.method || "GET").toUpperCase() === "POST";
+    if (url.pathname.endsWith("demo.json") || url.pathname.includes("/nights/")) return _fetch(input, init);
+    const d = await data;
+    if (url.port === "5002") {
+      if (post) return json({ ok: false, error: NOPE }, 409);
+      if (url.pathname === "/wifi") return json(d.wifi);
+      return json({ ...d.status, uptime_s: d.status.uptime_s + Math.round((_D.now() - t0) / 1000) });
+    }
+    if (url.origin !== location.origin) return json({ ok: false, error: NOPE }, 404);
+    const p = url.pathname.replace(/^.*\/api\//, "/api/"), q = url.searchParams;
+    if (post) {
+      if (p === "/api/settings/units") { unit = JSON.parse(init.body || "{}").unit === "C" ? "C" : "F"; return json({ temp_unit: unit }); }
+      if (p === "/api/time/browser") return json({ ok: true });
+      return json({ ok: false, error: NOPE });
+    }
+    if (p === "/api/current") {
+      const c = d.current[Math.floor((_D.now() - t0) / 3000) % d.current.length];
+      return json({ ...c, temp_unit: unit });
+    }
+    if (p === "/api/history") {
+      const h = q.get("hours"), keys = Object.keys(d.history).map(Number);
+      const k = keys.reduce((a, b) => Math.abs(b - h) < Math.abs(a - h) ? b : a);
+      return json(d.history[String(k)]);
+    }
+    if (p === "/api/trends") {
+      const n = Number(q.get("nights") || 0);
+      return json({ ...d.trends, nights: n > 0 ? d.trends.nights.slice(-n) : d.trends.nights });
+    }
+    if (p === "/api/night") {
+      const date = q.get("date");
+      if (!d.night_dates.includes(date)) return json({ ok: false, error: `This demo has minute-by-minute detail for the last ${d.night_dates.length} nights only.` });
+      return _fetch(`nights/${date}.json`);
+    }
+    if (p === "/api/logs") return json(d.logs);
+    if (p === "/api/time") return json(d.time);
+    if (p.startsWith("/api/calibration/dark/status")) return json(d.dark);
+    return json({ ok: false, error: NOPE }, 404);
+  };
+}
+</script>
+
+<style>
+  :root {
+    --bg: #0b0e14; --panel: #131824; --line: #232b3b; --text: #d9dee8; --dim: #8691a8;
+    --accent: #7fb2ff; --good: #6fd39a; --warn: #f2b94b; --bad: #ff7a7a; --chart: #7fb2ff; --chart2: #f2b94b;
+  }
+  :root { color-scheme: dark; }
+  body.light {
+    color-scheme: light;
+    --bg: #f3f5f9; --panel: #ffffff; --line: #d6dce6; --text: #18202c; --dim: #5a6578;
+    --accent: #2563eb; --good: #15803d; --warn: #b45309; --bad: #c62828; --chart: #2563eb; --chart2: #c2410c;
+  }
+  body.night {
+    --bg: #000; --panel: #0d0000; --line: #2a0000; --text: #ff3b30; --dim: #a3221b;
+    --accent: #ff3b30; --good: #ff3b30; --warn: #ff6a4d; --bad: #ff8c75; --chart: #ff3b30; --chart2: #a3221b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; max-width: 100%; align-items: center; gap: 12px; padding: 14px 16px;
+           border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 600; letter-spacing: .02em; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--dim); }
+  .dot.ok { background: var(--good); } .dot.stale { background: var(--warn); } .dot.bad { background: var(--bad); }
+  header .sp { flex: 1; }
+  .sys { position: relative; }
+  .wifi { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--dim);
+          font-variant-numeric: tabular-nums; cursor: default; }
+  .wifi[hidden] { display: none; }
+  .wifi rect { fill: var(--line); } .wifi.good rect.on { fill: var(--good); }
+  .wifi.fair rect.on { fill: var(--warn); } .wifi.poor rect.on { fill: var(--bad); }
+  .seg { display: inline-flex; } .seg button { border-radius: 0; padding-left: 10px; padding-right: 10px; }
+  .seg button + button { margin-left: -1px; }
+  .seg button:first-child { border-radius: 6px 0 0 6px; } .seg button:last-child { border-radius: 0 6px 6px 0; }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+  body.night .seg button[aria-pressed="true"] { background: var(--line); color: var(--text); }   /* no bright red blocks at night */
+  #sysBtn { display: inline-flex; align-items: center; gap: 6px; }
+  .sysmenu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: min(330px, calc(100vw - 32px));
+             background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px;
+             box-shadow: 0 8px 28px rgba(0,0,0,.35); }
+  .sysmenu .kv { margin: 0 0 10px; font-size: 13px; }
+  .sysacts { display: grid; gap: 6px; } .sysacts button { width: 100%; text-align: left; }
+  .sysmsg { font-size: 12px; color: var(--dim); margin: 8px 0 0; white-space: pre-wrap; max-height: 160px; overflow: auto; }
+  .sysmsg.err { color: var(--bad); }
+  .banner { margin: 0 16px; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--accent);
+            background: var(--panel); font-size: 14px; }
+  button, input, select { font: inherit; color: var(--text); background: var(--panel);
+           border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+  button { cursor: pointer; } button:hover { border-color: var(--accent); }
+  button.primary { border-color: var(--accent); }
+  button.danger:hover { border-color: var(--bad); color: var(--bad); }
+  main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+  .cards { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--dim);
+             margin: 0 0 10px; font-weight: 600; display: flex; justify-content: space-between; }
+  .big { font-size: 44px; font-weight: 650; line-height: 1.05; font-variant-numeric: tabular-nums; }
+  .unit { font-size: 15px; color: var(--dim); font-weight: 400; margin-left: 4px; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin-top: 10px;
+        font-variant-numeric: tabular-nums; }
+  .kv dt { color: var(--dim); } .kv dd { margin: 0; text-align: right; }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px;
+         border: 1px solid var(--line); color: var(--dim); }
+  .tag.warn { color: var(--warn); border-color: var(--warn); }
+  .tag.good { color: var(--good); border-color: var(--good); }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  canvas { width: 100%; max-width: 100%; height: 260px; display: block; }
+  .cal { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  .cal form { display: grid; gap: 8px; align-content: start; }
+  .tablewrap { overflow-x: auto; margin-top: 10px; }
+  .cal label { color: var(--dim); font-size: 13px; display: grid; gap: 4px; }
+  .cal p { margin: 0 0 6px; color: var(--dim); font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 5px 6px; border-bottom: 1px solid var(--line); }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--dim); font-weight: 500; }
+  .trends h3 { font-size: 13px; font-weight: 600; margin: 18px 0 6px; color: var(--text); }
+  .trends p { margin: 0 0 8px; color: var(--dim); font-size: 13px; }
+  .trends p.sum { color: var(--text); margin-top: 6px; }
+  .trends select#tNight { font-size: 13px; }
+  .plot { position: relative; }
+  .plot canvas { height: 240px; cursor: crosshair; }
+  .plot canvas.sq { height: 260px; }
+  .plot.hist canvas { height: 260px; cursor: default; }
+  .tip { position: absolute; pointer-events: none; display: none; background: var(--bg); border: 1px solid var(--line);
+         border-radius: 6px; padding: 6px 8px; font-size: 12px; line-height: 1.4; white-space: nowrap; z-index: 2;
+         font-variant-numeric: tabular-nums; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--dim); margin-top: 4px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+  .legend i.dash { width: 14px; height: 0; border-radius: 0; border-top: 2px dashed; vertical-align: 3px; }
+  .legend i.bar { border-radius: 2px; background: var(--dim); opacity: .35; }
+  .legend i.band { border-radius: 2px; width: 14px; }
+  .legend i.tw { background: var(--dim); opacity: .22; } .legend i.mo { background: var(--chart2); opacity: .16; }
+  .lt form { margin-top: 10px; } .lt label { color: var(--dim); font-size: 13px; display: flex; gap: 6px; align-items: center; }
+  .lt details { margin-top: 8px; font-size: 13px; color: var(--dim); } .lt summary { cursor: pointer; }
+  .lt .hint { color: var(--dim); font-size: 12px; margin: 10px 0 0; }
+  #lt-msg { min-height: 1.2em; font-size: 13px; margin-top: 6px; }
+  #lt-msg.err { color: var(--bad); } #lt-msg.ok { color: var(--good); }
+  .tablewrap.scroll { max-height: 330px; overflow-y: auto; margin-top: 14px; }
+  .tablewrap.scroll thead th { position: sticky; top: 0; background: var(--panel); }
+  .pair { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
+  #tTable tbody tr { cursor: pointer; } #tTable tbody tr:hover td { color: var(--accent); }
+  #tTable tr.on td { color: var(--accent); }
+  @media (max-width: 640px) { .trends .wide { display: none; } }
+  #msg, #lmsg { min-height: 1.4em; font-size: 13px; }
+  #msg.err, #lmsg.err { color: var(--bad); } #msg.ok, #lmsg.ok { color: var(--good); }
+  .logs .row label { color: var(--dim); font-size: 13px; display: flex; gap: 8px; align-items: center; }
+  .logs p { margin: 0 0 10px; color: var(--dim); font-size: 13px; }
+  .logs td.sel, .logs th.sel { width: 28px; text-align: center; }
+  .logs th:nth-child(2), .logs td:nth-child(2) { text-align: left; }
+  .logs td a, .logs td { white-space: nowrap; }
+  @media (max-width: 640px) { .logs .wide { display: none; } .logs .now { display: block; margin: 0; } }
+  .logs td .row { justify-content: flex-end; gap: 6px; }
+  .logs .now { color: var(--good); font-size: 12px; margin-left: 6px; }
+  #preview { font-size: 13px; color: var(--dim); margin-top: 8px; }
+  #preview code { color: var(--text); }
+  a { color: var(--accent); }
+  @media (max-width: 520px) { .big { font-size: 36px; } }
+</style>
+</head>
+<body>
+<script>   /* apply the saved theme before the page paints */
+  try { const t = localStorage.getItem("theme") || (localStorage.getItem("night") === "1" ? "night" : "dark");
+        if (t === "light" || t === "night") document.body.classList.add(t); } catch (e) {}
+</script>
+<style>.demo{background:#3b2f0b;color:#f5d98b;font-size:13px;padding:6px max(16px,env(safe-area-inset-left,0px));text-align:center}body.light .demo{background:#fbe8b0;color:#4a3800}body.night .demo{background:#1a0000;color:#c22}</style><div class="demo">Demo with simulated data at a sample location. Buttons that would change the board show a notice instead.</div>
+<header>
+  <span id="dot" class="dot"></span>
+  <h1>SQM meter</h1>
+  <span id="updated" class="tag">connecting…</span>
+  <span class="sp"></span>
+  <span id="wifi" class="wifi" hidden role="img" aria-label="Wi-Fi signal">
+    <svg viewBox="0 0 20 14" width="20" height="14" aria-hidden="true">
+      <rect x="1" y="10" width="3" height="4" rx="0.6"/><rect x="6" y="7" width="3" height="7" rx="0.6"/>
+      <rect x="11" y="4" width="3" height="10" rx="0.6"/><rect x="16" y="0" width="3" height="14" rx="0.6"/>
+    </svg><span id="wifiTxt"></span>
+  </span>
+  <span id="svc" class="tag" title="Point ASCOM / NMEA clients here">–</span>
+  <a href="/csv" title="Tonight's log">CSV log</a>
+  <div class="seg units" role="group" aria-label="Temperature units">
+    <button data-u="F" aria-pressed="true">°F</button><button data-u="C" aria-pressed="false">°C</button>
+  </div>
+  <div class="seg theme" role="group" aria-label="Display mode">
+    <button data-theme="light" aria-pressed="false" title="Light background">Light</button><button data-theme="dark" aria-pressed="true" title="Dark background (default)">Dark</button><button data-theme="night" aria-pressed="false" title="Red only, to keep your night vision">Night</button>
+  </div>
+  <div class="sys">
+    <button id="sysBtn" aria-haspopup="true" aria-expanded="false" title="Restart the app or the board's helper services">
+      <span id="sysDot" class="dot"></span> Restart ▾</button>
+    <div id="sysMenu" class="sysmenu" hidden>
+      <dl class="kv" id="sysState"><dt>Board helper</dt><dd>checking…</dd></dl>
+      <div class="sysacts">
+        <button data-act="/restart/app" data-label="Restart app">Restart app</button>
+        <button data-act="/stop/app" data-label="Stop app">Stop app</button>
+        <button data-act="/restart/services" data-label="Restart helper services">Restart helper services</button>
+        <button data-act="/reboot" data-label="Reboot board" class="danger">Reboot board</button>
+      </div>
+      <p id="sysMsg" class="sysmsg"></p>
+    </div>
+  </div>
+</header>
+<div id="sysBanner" class="banner" hidden></div>
+
+<main>
+  <section class="cards">
+    <div class="card">
+      <h2>Sky brightness <span id="calTag" class="tag">uncalibrated</span></h2>
+      <div class="big"><span id="mpsas">–</span><span class="unit">mag/arcsec²</span></div>
+      <dl class="kv">
+        <dt>Uncertainty</dt><dd id="err">–</dd>
+        <dt>Bortle (est.)</dt><dd id="bortle">–</dd>
+        <dt>Naked-eye limit (est.)</dt><dd id="nelm">–</dd>
+        <dt>Uncalibrated</dt><dd id="uncal">–</dd>
+        <dt>Counts / samples</dt><dd id="cs">–</dd>
+        <dt>Reading age</dt><dd id="sqmAge">–</dd>
+      </dl>
+    </div>
+    <div class="card">
+      <h2>TSL2591 <span id="satTag" class="tag">–</span></h2>
+      <div class="big"><span id="lux">–</span><span class="unit">lux</span></div>
+      <dl class="kv">
+        <dt>Full spectrum</dt><dd id="full">–</dd>
+        <dt>Infrared</dt><dd id="ir">–</dd>
+        <dt>Visible</dt><dd id="vis">–</dd>
+        <dt>Gain</dt><dd id="gain">–</dd>
+        <dt>Integration</dt><dd id="itime">–</dd>
+        <dt>Frame age</dt><dd id="tslAge">–</dd>
+      </dl>
+    </div>
+    <div class="card">
+      <h2>Environment <span id="dewTag" class="tag">–</span></h2>
+      <div class="big"><span id="temp">–</span><span class="unit tu" id="tempUnit">°F</span></div>
+      <dl class="kv">
+        <dt>Humidity</dt><dd id="rh">–</dd>
+        <dt>Dew point</dt><dd id="dp">–</dd>
+        <dt>Margin to dew</dt><dd id="margin">–</dd>
+        <dt>Reading age</dt><dd id="envAge">–</dd>
+      </dl>
+    </div>
+    <div class="card">
+      <h2>GPS <span id="gpsTag" class="tag">–</span></h2>
+      <div class="big" style="font-size:26px;line-height:1.25"><span id="lat">–</span><br><span id="lon">–</span></div>
+      <dl class="kv">
+        <dt>Decimal</dt><dd id="latlon">–</dd>
+        <dt>Altitude</dt><dd id="alt">–</dd>
+        <dt>Satellites used / seen</dt><dd id="sats">–</dd>
+        <dt>HDOP</dt><dd id="hdop">–</dd>
+        <dt>GPS time (UTC)</dt><dd id="gpsutc">–</dd>
+        <dt>NMEA clients</dt><dd id="nmeac">–</dd>
+      </dl>
+    </div>
+    <div class="card lt">
+      <h2>Location and time <span id="locTag" class="tag">–</span></h2>
+      <dl class="kv">
+        <dt>Location in use</dt><dd id="locUse">–</dd>
+        <dt>Coordinates</dt><dd id="locXY">–</dd>
+        <dt>Clock</dt><dd id="clkUse">–</dd>
+        <dt>GPS time vs board clock</dt><dd id="clkGps">–</dd>
+        <dt>NTP vs board clock</dt><dd id="clkNtp">–</dd>
+        <dt>This browser vs board clock</dt><dd id="clkBr">–</dd>
+      </dl>
+      <form id="fZip" class="row">
+        <label>ZIP code <input name="zip" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="10001" style="width:7em" required></label>
+        <button class="primary">Look up and use</button>
+        <button type="button" id="locClear" class="danger">Clear</button>
+      </form>
+      <details><summary>Enter latitude and longitude instead</summary>
+        <form id="fLL" class="row">
+          <label>Lat <input name="lat" type="number" step="0.0001" min="-90" max="90" style="width:7.5em" required></label>
+          <label>Lon <input name="lon" type="number" step="0.0001" min="-180" max="180" style="width:8em" required></label>
+          <button>Use</button>
+        </form>
+      </details>
+      <form id="fNtp" class="row">
+        <label>NTP server <input name="server" placeholder="pool.ntp.org" style="width:12em"></label>
+        <button>Save and check</button>
+      </form>
+      <p class="hint">The ZIP location is used whenever the GPS has no fix: for night boundaries and for
+        twilight and the Moon in Trends. Time is checked against GPS when it has a fix, then NTP, then
+        a web server's clock, then this computer's clock; the board clock is used as is while it
+        agrees to within 2 s.</p>
+      <div id="lt-msg"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>History
+      <span class="row">
+        <select id="hours"><option value="1">1 h</option><option value="6" selected>6 h</option>
+          <option value="12">12 h</option><option value="24">24 h</option><option value="72">72 h</option>
+          <option value="d183">6 months</option><option value="d365">12 months</option><option value="d730">24 months</option></select>
+      </span></h2>
+    <div class="plot hist"><canvas id="chart"></canvas><div class="tip"></div></div>
+    <div class="row" style="margin-top:6px;font-size:13px;color:var(--dim)">
+      <span><span style="color:var(--chart)">●</span> <span id="histL">mag/arcsec² (left)</span></span>
+      <span><span style="color:var(--chart2)">●</span> <span id="histR">temperature <span class="tu">°F</span> (right)</span></span>
+    </div>
+  </section>
+
+  <section class="card trends" id="trends">
+    <h2>Trends
+      <span class="row">
+        <select id="tNights"><option value="14">14 nights</option><option value="30" selected>30 nights</option>
+          <option value="90">90 nights</option><option value="365">1 year</option><option value="0">All</option></select>
+      </span></h2>
+    <p>One point per night, from the log files. Sky brightness counts only astronomical darkness
+      (Sun more than 18° below the horizon) and uses today's calibration, so nights logged before a
+      calibration change still compare. Higher is darker. Click a night to open it below.
+      <span id="ephem" style="display:block;margin-top:4px"></span></p>
+
+    <h3>Sky brightness per night</h3>
+    <div class="plot"><canvas id="tSqm"></canvas><div class="tip"></div></div>
+    <div class="legend">
+      <span><i style="background:var(--chart)"></i>median, Moon down</span>
+      <span><i style="background:var(--chart2)"></i>median, all dark time</span>
+      <span><i class="dash" style="border-color:var(--good)"></i>darkest (95th percentile)</span>
+      <span><i class="bar"></i>Moon lit, % of disc (right)</span>
+    </div>
+
+    <h3>GPS position per night</h3>
+    <div class="plot"><canvas id="tGps"></canvas><div class="tip"></div></div>
+    <div class="legend">
+      <span><i style="background:var(--chart)"></i>east offset, m</span>
+      <span><i class="dash" style="border-color:var(--good)"></i>north offset, m</span>
+      <span><i style="background:var(--chart2)"></i>altitude offset, m (right)</span>
+    </div>
+    <p id="tGpsSum" class="sum"></p>
+
+    <div class="tablewrap scroll"><table id="tTable">
+      <thead><tr><th>Night</th>
+        <th title="Share of the Moon's disc that is lit, at local midnight: 0% new Moon, 100% full Moon">Moon lit</th>
+        <th class="wide" title="Hours with the Sun more than 18° below the horizon">Dark h</th>
+        <th title="Median sky brightness while the Moon was below the horizon (mag/arcsec²)">SQM Moon down</th>
+        <th title="Bortle estimate from the Moon-down median">Bortle</th>
+        <th class="wide" title="Median sky brightness over all dark time, Moon up or down">SQM all dark</th>
+        <th class="wide" title="Darkest readings of the night (95th percentile)">Darkest</th><th class="wide">Temp <span class="tu">°F</span></th><th>GPS spread</th><th class="wide">Altitude</th><th class="wide">Sats</th></tr></thead>
+      <tbody><tr><td colspan="11" style="color:var(--dim)">Loading…</td></tr></tbody>
+    </table></div>
+
+    <h3 class="row" style="justify-content:space-between">Night of <select id="tNight"></select></h3>
+    <div class="plot"><canvas id="nSqm"></canvas><div class="tip"></div></div>
+    <div class="legend">
+      <span><i style="background:var(--chart)"></i>mag/arcsec²</span>
+      <span><i style="background:var(--chart2)"></i>temperature <span class="tu">°F</span> (right)</span>
+      <span><i class="band tw"></i>twilight</span>
+      <span><i class="band mo"></i>Moon up</span>
+    </div>
+    <div class="pair">
+      <div><h3>Position during the night</h3>
+        <div class="plot"><canvas id="nScatter" class="sq"></canvas><div class="tip"></div></div>
+        <div class="legend"><span>metres from the night's average; faint = early, solid = late; circle = 2DRMS</span></div></div>
+      <div><h3>Altitude and satellites</h3>
+        <div class="plot"><canvas id="nAlt" class="sq"></canvas><div class="tip"></div></div>
+        <div class="legend">
+          <span><i style="background:var(--chart2)"></i>altitude, m</span>
+          <span><i style="background:var(--good)"></i>satellites (right)</span></div></div>
+    </div>
+    <dl class="kv" id="nKv" style="max-width:520px"></dl>
+  </section>
+
+  <section class="card">
+    <h2>Calibration</h2>
+    <div class="kv" style="margin:0 0 14px;max-width:420px">
+      <dt>Applied offset</dt><dd id="cOffset">–</dd>
+      <dt>Mode</dt><dd id="cMode">–</dd>
+      <dt>Spread between sessions</dt><dd id="cSpread">–</dd>
+      <dt>Dark level</dt><dd id="cDark">–</dd>
+    </div>
+    <div class="cal">
+      <form id="fRef">
+        <p><b>1. Against a reference meter.</b> On a clear, moonless night, point a calibrated SQM at
+          zenith next to this one, then enter its reading. The offset is the reference minus the
+          average of this meter's uncalibrated readings over the window. Repeat on a few nights;
+          sessions are averaged.</p>
+        <label>Reference reading (mag/arcsec²)<input name="reference" type="number" step="0.01" min="10" max="23" required></label>
+        <label>Average over last (minutes)<input name="minutes" type="number" value="10" min="1" max="120" required></label>
+        <label>Note (optional)<input name="note" maxlength="80" placeholder="e.g. borrowed SQM-L, transparency good"></label>
+        <button class="primary">Add calibration session</button>
+      </form>
+      <form id="fOff">
+        <p><b>2. Set the offset directly.</b> If you already know it, e.g. from comparing your CSV log
+          with a reference log. This replaces the session average until you add a new session.</p>
+        <label>Offset (mag/arcsec²)<input name="offset" type="number" step="0.001" required></label>
+        <button>Set offset</button>
+      </form>
+      <form id="fDark">
+        <p><b>3. Dark level.</b> Cap the tube completely so no light gets in, then press Measure
+          dark and leave it capped until the countdown ends. This is subtracted from every reading.
+          Do it before adding reference sessions.</p>
+        <label>Average over last (minutes)<input name="minutes" type="number" value="5" min="3" max="60" required></label>
+        <div class="row"><button>Measure dark</button><button type="button" id="darkClear">Clear dark</button></div>
+      </form>
+    </div>
+    <div id="msg"></div>
+    <div class="tablewrap"><table>
+      <thead><tr><th>Session (UTC)</th><th>Reference</th><th>Measured</th><th>σ</th><th>n</th><th>Temp <span class="tu">°F</span></th><th>Offset</th><th></th></tr></thead>
+      <tbody id="sessions"><tr><td colspan="8" style="color:var(--dim)">No sessions yet.</td></tr></tbody>
+    </table></div>
+    <div class="row" style="margin-top:12px"><button class="danger" id="reset">Reset calibration</button></div>
+  </section>
+  <section class="card logs">
+    <h2>Log files <span id="logTotal" class="tag">–</span></h2>
+    <p>One CSV per night, named for the evening it starts (a night runs from local noon to noon),
+      with one averaged row per minute.</p>
+    <div class="row">
+      <label>Delete files older than <input id="olderDate" type="date"></label>
+      <button id="olderPreview">Preview</button>
+      <button class="danger" id="olderGo" disabled>Delete</button>
+    </div>
+    <div id="preview">Pick a date: every night before it is deleted, that night and later ones are kept.</div>
+    <div class="tablewrap"><table>
+      <thead><tr><th class="sel"><input type="checkbox" id="selAll" title="Select all"></th>
+        <th>File</th><th class="wide">Night</th><th class="wide">Rows</th><th>Size</th><th class="wide">Last written (UTC)</th><th></th></tr></thead>
+      <tbody id="logs"><tr><td colspan="7" style="color:var(--dim)">Loading…</td></tr></tbody>
+    </table></div>
+    <div class="row" style="margin-top:12px">
+      <button class="danger" id="delSel" disabled>Delete selected</button>
+      <span class="sp" style="flex:1"></span>
+      <label>Delete automatically after <input id="retDays" type="number" min="0" step="1" style="width:6em"> days (0 = never)</label>
+      <button id="retSave">Save</button>
+    </div>
+    <div id="lmsg"></div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const f1 = (v, d = 1) => v == null ? "–" : Number(v).toFixed(d);
+// Bortle estimate to one decimal, same edges as main.py (class k sits between the k-0.5 and k+0.5 edges)
+const BORTLE_EDGES = [[22.04, 1], [21.99, 1.5], [21.89, 2.5], [21.69, 3.5], [20.49, 4.5],
+                      [19.50, 5.5], [18.94, 6.5], [18.38, 7.5], [17.00, 8.5], [16.31, 9]];
+function bortle(m) {
+  if (m == null || !isFinite(m)) return null;
+  if (m >= BORTLE_EDGES[0][0]) return 1;
+  for (let i = 1; i < BORTLE_EDGES.length; i++) {
+    const [m0, b0] = BORTLE_EDGES[i - 1], [m1, b1] = BORTLE_EDGES[i];
+    if (m >= m1) return Math.round((b0 + (m0 - m) / (m0 - m1) * (b1 - b0)) * 10) / 10;
+  }
+  return 9;
+}
+const fB = m => { const b = bortle(m); return b == null ? "–" : b.toFixed(1); };
+const withB = (m, d = 2) => m == null ? "–" : `${Number(m).toFixed(d)} (Bortle ${fB(m)})`;
+// temperature units: the board stores the choice, so every device and Siri use the same
+let UNIT = "F", unitPending = false;
+const toT = c => UNIT === "C" ? c : c * 9 / 5 + 32;          // °C -> display units
+const dT = d => UNIT === "C" ? d : d * 9 / 5;                // a temperature difference
+const TU = () => UNIT === "C" ? "°C" : "°F";
+function applyUnits() {
+  document.querySelectorAll(".tu").forEach(e => e.textContent = TU());
+  document.querySelectorAll(".seg.units button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.u === UNIT)));
+}
+function setUnit(u, save) {
+  if (u !== "C" && u !== "F") return;
+  const changed = u !== UNIT; UNIT = u; applyUnits();
+  if (changed) { refresh(); drawHistory(); redrawTrends(); }
+  if (save) {
+    unitPending = true;
+    api("/api/settings/units", { unit: u }).catch(() => {}).finally(() => unitPending = false);
+  }
+}
+document.querySelectorAll(".seg.units button").forEach(b => b.onclick = () => setUnit(b.dataset.u, true));
+let lastHist = null;
+
+// display mode: light / dark (default) / night (red only); remembered on this device
+function currentTheme() { return document.body.classList.contains("light") ? "light" : document.body.classList.contains("night") ? "night" : "dark"; }
+function setTheme(t) {
+  document.body.classList.remove("light", "night");
+  if (t === "light" || t === "night") document.body.classList.add(t);
+  document.querySelectorAll(".seg.theme button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.theme === t)));
+  try { localStorage.setItem("theme", t); localStorage.removeItem("night"); } catch (e) {}
+  drawHistory(); redrawTrends();
+}
+document.querySelectorAll(".seg.theme button").forEach(b => {
+  b.setAttribute("aria-pressed", String(b.dataset.theme === currentTheme()));
+  b.onclick = () => setTheme(b.dataset.theme);
+});
+
+const OLD_APP = "The board is still running the previous version of the app. Press Run in App Lab to restart it.";
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} :
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  let j;
+  try { j = await r.json(); }
+  catch (e) { throw new Error(r.status === 404 ? OLD_APP : `HTTP ${r.status}`); }
+  if (j.ok === false) throw new Error(j.error);
+  return j;
+}
+
+function age(s) { return s == null ? "–" : s < 90 ? `${s.toFixed(0)} s` : `${(s / 60).toFixed(1)} min`; }
+function msg(text, ok) { const m = $("msg"); m.textContent = text; m.className = ok ? "ok" : "err"; }
+
+function renderCal(c) {
+  $("cOffset").textContent = (c.offset >= 0 ? "+" : "") + c.offset.toFixed(3);
+  $("cMode").textContent = c.mode === "manual" ? "manual" : `average of ${c.sessions.length} session(s)`;
+  $("cSpread").textContent = c.session_spread == null ? "–" : `±${c.session_spread.toFixed(3)}`;
+  $("cDark").textContent = c.dark_norm ? `${c.dark_norm.toPrecision(3)} (${c.dark_utc.replace("T", " ").slice(0, 16)})` : "none";
+  $("calTag").textContent = c.calibrated ? "calibrated" : "uncalibrated";
+  $("calTag").className = "tag " + (c.calibrated ? "good" : "warn");
+  const tb = $("sessions");
+  tb.innerHTML = c.sessions.length ? "" : '<tr><td colspan="8" style="color:var(--dim)">No sessions yet.</td></tr>';
+  for (const s of c.sessions) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td title="${s.note || ""}">${s.utc.replace("T", " ").slice(0, 16)}</td>
+      <td>${s.reference.toFixed(2)}</td><td>${s.measured_uncal.toFixed(2)}</td><td>${s.std.toFixed(3)}</td>
+      <td>${s.n}</td><td>${s.temp_c == null ? "–" : toT(s.temp_c).toFixed(1)}</td><td>${(s.offset >= 0 ? "+" : "") + s.offset.toFixed(3)}</td>
+      <td><button class="danger" data-id="${s.id}">Delete</button></td>`;
+    tb.appendChild(tr);
+  }
+  tb.querySelectorAll("button[data-id]").forEach(b => b.onclick = async () => {
+    try { renderCal((await api("/api/calibration/session/delete", { id: b.dataset.id })).result); msg("Session deleted.", true); refresh(); }
+    catch (e) { msg(e.message); }
+  });
+}
+
+async function refresh() {
+  try {
+    const d = await api("/api/current");
+    if (d.temp_unit && d.temp_unit !== UNIT && !unitPending) { setUnit(d.temp_unit, false); return; }
+    const s = d.sqm, t = d.tsl2591, e = d.environment;
+    const live = t.available && !t.stale;
+    $("dot").className = "dot " + (live ? "ok" : "stale");
+    $("updated").textContent = live ? "live" : "waiting for sensor data";
+
+    $("mpsas").textContent = s.available ? (s.below_dark_floor ? "dark" : f1(s.mpsas, 2)) : "–";
+    $("err").textContent = s.err == null ? "–" : `±${s.err.toFixed(3)}`;
+    $("bortle").textContent = s.bortle != null ? s.bortle.toFixed(1) : "–";
+    $("nelm").textContent = f1(s.nelm);
+    $("uncal").textContent = f1(s.mpsas_uncal, 2);
+    $("cs").textContent = s.available ? `${s.counts} / ${s.samples}` : "–";
+    $("sqmAge").textContent = s.available ? age(s.age_s) + (s.stale ? " (stale)" : "") : "–";
+
+    $("lux").textContent = t.lux == null ? (t.saturated ? "sat." : "–") : (t.lux < 1 ? t.lux.toPrecision(3) : t.lux.toFixed(1));
+    $("full").textContent = t.full ?? "–"; $("ir").textContent = t.ir ?? "–"; $("vis").textContent = t.visible ?? "–";
+    $("gain").textContent = t.gain ?? "–"; $("itime").textContent = t.integration_ms ? `${t.integration_ms} ms` : "–";
+    $("tslAge").textContent = t.available ? age(t.age_s) : "–";
+    $("satTag").textContent = !t.available ? "no data" : !t.ok ? "not detected" : t.saturated ? "saturated" : "ok";
+    $("satTag").className = "tag " + (t.ok && !t.saturated ? "good" : "warn");
+
+    $("temp").textContent = e.temp_c == null ? "–" : toT(e.temp_c).toFixed(1);
+    $("rh").textContent = e.rh == null ? "–" : `${e.rh.toFixed(1)} %`;
+    $("dp").textContent = e.dewpoint_f == null ? "–" : `${toT(e.dewpoint_c).toFixed(1)} ${TU()}`;
+    $("margin").textContent = e.dew_margin_c == null ? "–" : `${dT(e.dew_margin_c).toFixed(1)} ${TU()}`;
+    $("envAge").textContent = e.available ? age(e.age_s) : "–";
+    $("dewTag").textContent = !e.available ? "no data" : !e.ok ? "not detected" : e.dew_risk ? "dew risk" : "dry";
+    $("dewTag").className = "tag " + (e.ok && !e.dew_risk ? "good" : "warn");
+
+
+    const g = d.gps || {};
+    $("lat").textContent = g.latitude_dms ?? "–";
+    $("lon").textContent = g.longitude_dms ?? "";
+    $("latlon").textContent = g.latitude == null ? "–" : `${g.latitude.toFixed(5)}, ${g.longitude.toFixed(5)}`;
+    $("alt").textContent = g.altitude_m == null ? "–" : `${g.altitude_m.toFixed(0)} m / ${(g.altitude_m * 3.28084).toFixed(0)} ft`;
+    $("sats").textContent = g.available ? `${g.satellites_used ?? "–"} / ${g.satellites_in_view ?? "–"}` : "–";
+    $("hdop").textContent = g.hdop ?? "–";
+    $("gpsutc").textContent = g.gps_utc ? g.gps_utc.replace("T", " ").replace("+00:00", "") : "–";
+    $("nmeac").textContent = g.available ? g.nmea_clients : "–";
+    $("gpsTag").textContent = !g.available ? "no data" : g.fix ? `${g.fix_type} fix` : "searching";
+    $("gpsTag").className = "tag " + (g.fix ? "good" : "warn");
+    renderLT(d.time, d.location);
+    if (d.services) $("svc").textContent = `Alpaca :${d.services.alpaca_port} · NMEA tcp :${d.services.nmea_tcp_port}`;
+    renderCal(d.calibration);
+  } catch (err) {
+    $("dot").className = "dot"; $("updated").textContent = "server unreachable";
+  }
+}
+
+// ---------------------------------------------------------------- restart menu (board helper on :5002)
+const CTL = `${location.protocol}//${location.hostname}:5002`;
+const UNIT_NAME = { "alpaca-discovery": "Alpaca discovery", "sqm-homekit": "Apple Home bridge" };
+let ctlUp = null, ctlBusy = false;
+async function ctl(path, post) {
+  const r = await fetch(CTL + path, post ? { method: "POST", headers: { "X-SQM-Action": "1" } } : { cache: "no-store" });
+  const j = await r.json();
+  if (!r.ok || j.ok === false) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+function sysMsg(t, err) { const m = $("sysMsg"); m.textContent = t; m.className = "sysmsg" + (err ? " err" : ""); }
+function showBanner(t, startBtn) {
+  const b = $("sysBanner"); b.textContent = t; b.hidden = !t;
+  if (startBtn) {
+    const k = document.createElement("button"); k.textContent = "Start app"; k.className = "primary"; k.style.marginLeft = "10px";
+    k.onclick = () => runSys("/start/app"); b.appendChild(k);
+  }
+}
+async function loadSys() {
+  let s;
+  try { s = await ctl("/status"); ctlUp = true; }
+  catch (e) {
+    ctlUp = false;
+    $("sysState").innerHTML = `<dt>Board helper</dt><dd>not installed</dd>`;
+    sysMsg("Restarting from here needs the small helper on the board: see “Restart from the web page” in the README. Until then, use Stop and Run in App Lab.");
+    $("sysDot").className = "dot";
+    document.querySelectorAll(".sysacts button").forEach(b => b.disabled = true);
+    return null;
+  }
+  const good = v => v === "running" || v === "active";
+  const rows = [["App", s.app], ...Object.entries(s.services).map(([u, v]) => [UNIT_NAME[u] || u, v])];
+  $("sysState").innerHTML = rows.map(([k, v]) =>
+    `<dt>${k}</dt><dd style="color:var(${good(v) ? "--good" : v === "not installed" ? "--dim" : "--bad"})">${v}</dd>`).join("");
+  const bad = rows.some(([, v]) => !good(v) && v !== "not installed");
+  $("sysDot").className = "dot " + (bad ? "bad" : "ok");
+  document.querySelectorAll(".sysacts button").forEach(b => b.disabled = s.job.state === "running");
+  if (s.job.state === "failed") sysMsg(`${s.job.action} failed:\n${s.job.output}`, true);
+  else if (s.job.state === "running") sysMsg(`${s.job.action}: working…`);
+  return s;
+}
+$("sysBtn").onclick = e => {
+  e.stopPropagation();
+  const m = $("sysMenu"), open = m.hidden;
+  m.hidden = !open; $("sysBtn").setAttribute("aria-expanded", String(open));
+  if (open) {
+    const narrow = window.innerWidth < 640, r = $("sysBtn").getBoundingClientRect();
+    Object.assign(m.style, narrow ? { position: "fixed", left: "16px", right: "16px", width: "auto", top: `${r.bottom + 6}px` }
+                                  : { position: "", left: "", right: "", width: "", top: "" });
+    loadSys();
+  }
+};
+document.addEventListener("click", e => { if (!e.target.closest(".sys")) { $("sysMenu").hidden = true; $("sysBtn").setAttribute("aria-expanded", "false"); } });
+document.querySelectorAll(".sysacts button").forEach(b => b.onclick = () =>
+  arm(b, b.dataset.label, b.dataset.act === "/reboot" ? "Click again to reboot" : b.dataset.act === "/stop/app" ? "Click again to stop" : "Click again to confirm", () => runSys(b.dataset.act)));
+async function waitFor(test, timeoutS) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutS * 1000) {
+    await new Promise(r => setTimeout(r, 2500));
+    try { if (await test()) return true; } catch (e) { if (e.message === "failed") return false; }
+  }
+  return false;
+}
+async function runSys(act) {
+  if (ctlBusy) return;
+  ctlBusy = true; sysMsg("");
+  try {
+    const before = await ctl("/status");
+    await ctl(act, true);
+    $("sysMenu").hidden = true;
+    if (act === "/reboot") {
+      showBanner("Rebooting the board. This takes about a minute; the page reloads when it's back.");
+      await new Promise(r => setTimeout(r, 8000));
+      const ok = await waitFor(async () => (await fetch("/api/time", { cache: "no-store" })).ok, 300);
+      if (ok) location.reload(); else showBanner("The board hasn't come back after 5 minutes. Check its power and Wi-Fi.");
+    } else if (act === "/stop/app") {
+      showBanner("Stopping the app…");
+      const ok = await waitFor(async () => { const s = await ctl("/status"); if (s.job.state === "failed") throw new Error("failed"); return s.job.state === "done"; }, 60);
+      if (ok) showBanner("The app is stopped; the last minute of readings was saved. Keep this page open to start it again, or press Run in App Lab.", true);
+      else { showBanner(""); $("sysMenu").hidden = false; await loadSys(); }
+    } else if (act === "/start/app") {
+      showBanner("Starting the app. The page reloads when it's up.");
+      const ok = await waitFor(async () => { const s = await ctl("/status"); if (s.job.state === "failed") throw new Error("failed"); return s.job.state === "done"; }, 180);
+      if (ok) location.reload();
+      else { showBanner("The app didn't start.", true); $("sysMenu").hidden = false; await loadSys(); }
+    } else if (act === "/restart/app") {
+      showBanner("Restarting the app. The page reloads when it's back (usually under a minute).");
+      const ok = await waitFor(async () => { const s = await ctl("/status"); if (s.job.state === "failed") throw new Error("failed"); return s.job.state === "done"; }, 180);
+      if (ok) location.reload();
+      else { showBanner(""); $("sysMenu").hidden = false; await loadSys(); }
+    } else {
+      showBanner("Restarting the helper services…");
+      await waitFor(async () => (await ctl("/status")).job.state !== "running", 60);
+      showBanner(""); $("sysMenu").hidden = false;
+      const s = await loadSys();
+      if (s && s.job.state === "done") sysMsg("Helper services restarted.");
+    }
+  } catch (e) { sysMsg(e.message, true); $("sysMenu").hidden = false; }
+  ctlBusy = false;
+}
+loadSys(); setInterval(() => { if (!ctlBusy) loadSys(); }, 60000);
+
+// Wi-Fi signal (from the board helper; hidden when the helper isn't installed)
+async function loadWifi() {
+  const el = $("wifi");
+  let w;
+  try { w = await ctl("/wifi"); } catch (e) { el.hidden = true; return; }
+  el.hidden = false;
+  if (!w.connected) {
+    el.className = "wifi poor"; $("wifiTxt").textContent = "no Wi-Fi";
+    el.querySelectorAll("rect").forEach(r => r.classList.remove("on")); el.title = "Wi-Fi not connected"; return;
+  }
+  const pct = w.percent ?? 0, bars = pct >= 75 ? 4 : pct >= 50 ? 3 : pct >= 25 ? 2 : pct > 0 ? 1 : 0;
+  el.querySelectorAll("rect").forEach((r, i) => r.classList.toggle("on", i < bars));
+  el.className = "wifi " + (bars >= 3 ? "good" : bars === 2 ? "fair" : "poor");
+  $("wifiTxt").textContent = w.dbm != null ? `${w.dbm.toFixed(0)} dBm` : `${pct}%`;
+  const band = w.freq ? (parseInt(w.freq) >= 5000 ? "5 GHz" : "2.4 GHz") : "";
+  el.title = [`Wi-Fi ${w.ssid || ""}`.trim(), `signal ${pct}%` + (w.dbm != null ? ` (${w.dbm.toFixed(0)} dBm)` : ""),
+              band, w.rate || ""].filter(Boolean).join(" · ");
+  el.setAttribute("aria-label", el.title);
+}
+loadWifi(); setInterval(loadWifi, 15000);
+
+// ---------------------------------------------------------------- location and time
+const SRC = { gps: "GPS fix", zip: "ZIP code", manual: "entered coordinates", last_gps: "last GPS position" };
+function ltMsg(t, ok) { const m = $("lt-msg"); m.textContent = t; m.className = ok ? "ok" : "err"; }
+function secs(v) {
+  if (v == null) return "–";
+  const a = Math.abs(v), s = v >= 0 ? "+" : "−";
+  return a < 1 ? `${s}${(a * 1000).toFixed(0)} ms` : a < 120 ? `${s}${a.toFixed(1)} s` : a < 7200 ? `${s}${(a / 60).toFixed(1)} min` : `${s}${(a / 3600).toFixed(1)} h`;
+}
+function renderLT(t, l) {
+  if (!t || !l) { $("locTag").textContent = "restart the app"; $("locTag").className = "tag warn"; return; }
+  const u = l.in_use, m = l.manual;
+  $("locUse").textContent = !u ? "none yet" : u.source === "zip" && m ? `ZIP ${m.zip} (${m.place})` :
+    u.source === "manual" && m && m.place ? `${SRC.manual} (${m.place})` : SRC[u.source];
+  $("locXY").textContent = u ? `${u.lat.toFixed(4)}, ${u.lon.toFixed(4)}` : "–";
+  $("clkUse").textContent = t.corrected ? `corrected ${secs(t.applied_offset_s)} from ${t.source}`
+    : t.source === "system" ? "board clock (no GPS time or NTP yet)" : `board clock, checked against ${t.source}`;
+  $("clkGps").textContent = t.gps_offset_s != null ? secs(t.gps_offset_s) : (t.gps_note || "no valid GPS time");
+  $("clkNtp").title = t.ntp_error || "";
+  $("clkNtp").textContent = t.ntp_offset_s == null ? (t.ntp_error ? (t.ntp_server ? "board can't reach it (hover for details)" : "off") : "checking…")
+    : `${secs(t.ntp_offset_s)} · ${t.ntp_server}${t.ntp_method === "web" ? " (web clock, NTP blocked)" : ""}, ${age(t.ntp_age_s)} ago`;
+  $("clkBr").textContent = t.browser_offset_s == null ? "–" : secs(t.browser_offset_s) + (t.source === "browser" ? " (in use)" : "");
+  $("locTag").textContent = `${u ? { gps: "GPS", last_gps: "last GPS", zip: "ZIP", manual: "manual" }[u.source] : "no location"} · ${t.source} time`;
+  $("locTag").className = "tag " + (u && t.source !== "system" ? "good" : "warn");
+  const f = $("fNtp").elements.server;
+  if (document.activeElement !== f && !f.dataset.touched) f.value = t.ntp_server ?? "";
+}
+$("fNtp").elements.server.oninput = e => e.target.dataset.touched = "1";
+$("fZip").onsubmit = async ev => {
+  ev.preventDefault(); ltMsg("Looking up…", true);
+  const zip = String(new FormData(ev.target).get("zip")).trim();
+  if (!/^\d{5}$/.test(zip)) return ltMsg("Enter a 5-digit US ZIP code.");
+  try {
+    let r;
+    try {            // look it up from this computer first: works even if the board can't reach the internet
+      const q = await fetch(`https://api.zippopotam.us/us/${zip}`);
+      if (q.status === 404) return ltMsg(`ZIP code ${zip} not found.`);
+      const p = (await q.json()).places[0];
+      r = (await api("/api/location/manual", { zip, place: `${p["place name"]}, ${p["state abbreviation"]}`,
+                                               lat: +(+p.latitude).toFixed(4), lon: +(+p.longitude).toFixed(4) })).result;
+    } catch (e) {    // no internet here either: let the board try
+      r = (await api("/api/location/zip", { zip })).result;
+    }
+    ltMsg(`Using ZIP ${r.manual.zip}: ${r.manual.place} (${r.manual.lat}, ${r.manual.lon}) when the GPS has no fix.`, true);
+    refresh(); loadTrends();
+  } catch (e) { ltMsg(e.message); }
+};
+$("fLL").onsubmit = async ev => {
+  ev.preventDefault(); const f = new FormData(ev.target);
+  try { await api("/api/location/manual", { lat: +f.get("lat"), lon: +f.get("lon") });
+        ltMsg("Coordinates saved; used when the GPS has no fix.", true); refresh(); loadTrends(); }
+  catch (e) { ltMsg(e.message); }
+};
+$("locClear").onclick = () => arm($("locClear"), "Clear", "Click again", async () => {
+  try { await api("/api/location/clear", {}); ltMsg("ZIP / coordinates cleared.", true); refresh(); loadTrends(); }
+  catch (e) { ltMsg(e.message); }
+});
+$("fNtp").onsubmit = async ev => {
+  ev.preventDefault(); ltMsg("Checking NTP…", true);
+  try {
+    const t = (await api("/api/time/ntp", { server: new FormData(ev.target).get("server") })).result;
+    delete $("fNtp").elements.server.dataset.touched;
+    if (!t.ntp_server) ltMsg("NTP is off.", true);
+    else if (t.ntp_error) ltMsg(`NTP check failed: ${t.ntp_error}`);
+    else ltMsg(`NTP OK: board clock is ${secs(t.ntp_offset_s)} off ${t.ntp_server} (round trip ${(t.ntp_delay_s * 1000).toFixed(0)} ms).`, true);
+    refresh();
+  } catch (e) { ltMsg(e.message); }
+};
+
+async function loadHistory() {
+  const v = $("hours").value;
+  try {
+    if (v.startsWith("d")) {                     // months: one point per night, from the log files
+      const days = +v.slice(1);
+      lastHist = { long: true, days, nights: (await api(`/api/trends?nights=${days}`)).nights };
+    } else lastHist = await api(`/api/history?hours=${v}`);
+    drawHistory();
+  } catch (e) {}
+}
+function drawHistory() {
+  if (!lastHist) return;
+  const long = !!lastHist.long;
+  $("histL").textContent = long ? "nightly median, Moon down, mag/arcsec² (left)" : "mag/arcsec² (left)";
+  $("histR").textContent = long ? `daily low–high band and mean, ${TU()} (right)` : `temperature ${TU()} (right)`;
+  if (long) drawLong(lastHist); else drawChart(lastHist);
+}
+function monthTicks(a, b, pw) {
+  const want = Math.max(2, Math.floor(pw / 56)), span = (b - a) / 30.44;
+  const st = [1, 2, 3, 6, 12].find(s => span / s <= want) || 12, out = [];
+  const d0 = new Date(a * DAY * 1000);
+  for (let y = d0.getUTCFullYear(), m = d0.getUTCMonth() + 1; ; m++) {
+    if (m > 11) { m = 0; y++; }
+    const x = Date.UTC(y, m, 1) / 1000 / DAY;
+    if (x > b) break;
+    if (m % st === 0) out.push({ x, label: m === 0 ? String(y) : MON[m] });
+  }
+  return out;
+}
+function drawLong(h) {
+  const N = h.nights, today = Math.floor(Date.now() / 1000 / DAY);
+  const x0 = today - h.days, x1 = today + 0.5;
+  const T = N.filter(n => n.temp_min_c != null), Q = N.filter(n => n.sqm_moonless_median != null);
+  const F = c => c == null ? null : toT(c);
+  plot($("chart"), {
+    x0, x1, xTicks: monthTicks, items: N.map(n => ({ x: nightX(n.night), n })),
+    empty: N.length ? null : "No nightly logs in this window yet.",
+    tip: it => { const n = it.n; return `<b>${n.night}</b> (noon to noon)` +
+      (n.temp_min_c != null ? `<br>Low ${F(n.temp_min_c).toFixed(0)} ${TU()}, high ${F(n.temp_max_c).toFixed(0)} ${TU()}, mean ${F(n.temp_mean_c).toFixed(1)} ${TU()}` : "<br>No temperature") +
+      `<br>Sky, Moon down: ${withB(n.sqm_moonless_median)}`; },
+    yl: { range: niceRange(Q.map(n => n.sqm_moonless_median), 0.5), fmt: v => v.toFixed(2) },
+    yr: { range: niceRange(T.flatMap(n => [F(n.temp_min_c), F(n.temp_max_c)]), 10), fmt: v => v.toFixed(0) },
+    series: [
+      { axis: "R", band: true, color: alpha(cssv("--chart2"), 0.22), gap: 1.5,
+        pts: T.map(n => [nightX(n.night), F(n.temp_min_c), F(n.temp_max_c)]) },
+      { axis: "R", pts: T.map(n => [nightX(n.night), F(n.temp_mean_c)]), color: cssv("--chart2"), width: 1.4, gap: 1.5 },
+      { pts: Q.map(n => [nightX(n.night), n.sqm_moonless_median]), color: cssv("--chart"), line: false, dots: true, r: 2 }]
+  });
+}
+
+function histTicks(hours) {
+  const step = hours <= 1 ? 600 : hours <= 12 ? 3600 : hours <= 24 ? 3 * 3600 : 12 * 3600;
+  return (a, b) => { const out = [];
+    for (let t = Math.ceil(a / step) * step; t <= b; t += step) out.push({ x: t, label: fmtClock(t) });
+    return out; };
+}
+function drawChart(h) {
+  const now = Date.now() / 1000, t0 = now - h.hours * 3600;
+  const sq = h.sqm.filter(p => p.mpsas != null), en = h.environment;
+  const S = new Map(sq.map(p => [Math.round(p.t / 60), p.mpsas])), E = new Map(en.map(p => [Math.round(p.t / 60), p.temp_c]));
+  const items = [...new Set([...S.keys(), ...E.keys()])].sort((a, b) => a - b)
+    .map(k => ({ x: k * 60, m: S.get(k), tc: E.get(k) }));
+  const temps = en.map(p => toT(p.temp_c));
+  plot($("chart"), {
+    x0: t0, x1: now, xTicks: histTicks(h.hours), items,
+    empty: sq.length || en.length ? null : "No data in this window yet.",
+    tip: it => `<b>${fmtClock(it.x)}</b>` +
+      (it.m != null ? `<br>${it.m.toFixed(2)} mag/arcsec²<br>Bortle ${fB(it.m)}` : "<br>No sky reading") +
+      (it.tc != null ? `<br>${toT(it.tc).toFixed(1)} ${TU()}` : ""),
+    yl: sq.length ? { range: niceRange(sq.map(p => p.mpsas), 0.5), fmt: v => v.toFixed(2) } : null,
+    yr: temps.length ? { range: niceRange(temps, 1), fmt: v => v.toFixed(1) } : null,
+    series: [{ pts: sq.map(p => [p.t, p.mpsas]), color: cssv("--chart"), gap: 300 },
+             { axis: "R", pts: en.map(p => [p.t, toT(p.temp_c)]), color: cssv("--chart2"), gap: 300 }]
+  });
+}
+
+$("fRef").onsubmit = async ev => {
+  ev.preventDefault();
+  const f = new FormData(ev.target);
+  try {
+    const r = (await api("/api/calibration/reference",
+      { reference: +f.get("reference"), minutes: +f.get("minutes"), note: f.get("note") })).result;
+    renderCal(r.calibration);
+    msg(`Session added: offset ${r.session.offset >= 0 ? "+" : ""}${r.session.offset.toFixed(3)} from ${r.session.n} readings.` +
+        (r.warning ? " Warning: " + r.warning : ""), !r.warning);
+    refresh(); loadHistory();
+  } catch (e) { msg(e.message); }
+};
+$("fOff").onsubmit = async ev => {
+  ev.preventDefault();
+  try { renderCal((await api("/api/calibration/offset", { offset: +new FormData(ev.target).get("offset") })).result);
+        msg("Offset set.", true); refresh(); loadHistory(); } catch (e) { msg(e.message); }
+};
+// Dark level: if the last N minutes were already dark, store them; otherwise measure the next
+// N minutes with a countdown, showing what the sensor is doing.
+let darkRun = null;
+async function storeDark(minutes) {
+  const st = await api(`/api/calibration/dark/status?minutes=${minutes}`).catch(() => null);
+  renderCal((await api("/api/calibration/dark", { minutes })).result);
+  let t = "Dark level stored";
+  if (st) t += ` from ${st.max_gain_readings} readings` + (st.sem_pct != null ? ` (±${st.sem_pct}%)` : "") +
+    (st.enough ? "" : `. That's fewer than the ${st.need} that give a steady value; measuring for longer would be better`);
+  msg(t + ". You can uncap the tube.", true); refresh(); loadHistory();
+}
+function darkDone() {
+  clearInterval(darkRun.timer); darkRun = null;
+  $("fDark").querySelector("button").textContent = "Measure dark";
+}
+$("fDark").onsubmit = async ev => {
+  ev.preventDefault();
+  const btn = ev.target.querySelector("button");
+  if (darkRun) {
+    const early = darkRun.enough ? Math.max(0.2, (Date.now() - darkRun.t0) / 60000) : null;
+    darkDone();
+    if (early) { try { await storeDark(+early.toFixed(2)); } catch (e) { msg(e.message); } }
+    else msg("Dark measurement cancelled.");
+    return;
+  }
+  const minutes = +new FormData(ev.target).get("minutes");
+  try {                                   // already capped long enough?
+    const st = await api(`/api/calibration/dark/status?minutes=${minutes}`);
+    if (st.ok && st.max_gain_readings === st.readings && st.mean_uncal_mpsas >= 22) { await storeDark(minutes); return; }
+  } catch (e) { return msg(e.message); }
+  const t0 = Date.now(), total = minutes * 60;
+  darkRun = { timer: null, t0, enough: false };
+  btn.textContent = "Cancel";
+  const tick = async () => {
+    if (!darkRun) return;
+    const el = (Date.now() - t0) / 1000, left = Math.max(0, total - el);
+    let line = `Measuring dark: keep the tube capped. ${Math.floor(left / 60)}:${String(Math.floor(left % 60)).padStart(2, "0")} left`;
+    try {
+      const st = await api(`/api/calibration/dark/status?minutes=${Math.max(0.2, el / 60).toFixed(2)}`);
+      line += ` · ${st.max_gain_readings} dark reading${st.max_gain_readings === 1 ? "" : "s"} (${st.need} needed)` + (st.sem_pct != null ? `, ±${st.sem_pct}%` : "");
+      if (st.gains.length) line += ` · gain ${st.gains.join("/")}`;
+      if (darkRun) darkRun.enough = st.enough;
+      btn.textContent = st.enough ? "Save now" : "Cancel";
+      if (st.enough) line += ` · enough ✓ — press Save now to finish early`;
+      if (el > 45 && st.problem && st.readings === 0) line += `. Problem: ${st.problem}`;
+      else if (el > 45 && st.problem && st.max_gain_readings < st.readings) line += `. Light is getting in: cap it completely`;
+      else if (el > 30 && st.mean_uncal_mpsas != null && st.mean_uncal_mpsas < 22) line += `. Too bright (${st.mean_uncal_mpsas}): light is getting in, cap it completely`;
+    } catch (e) {}
+    msg(line, true);
+    if (left <= 0) {
+      darkDone();
+      try { await storeDark(minutes); } catch (e) { msg(e.message); }
+    }
+  };
+  darkRun.timer = setInterval(tick, 5000); tick();
+};
+$("darkClear").onclick = async () => {
+  try { renderCal((await api("/api/calibration/dark/clear", {})).result); msg("Dark level cleared.", true); refresh(); }
+  catch (e) { msg(e.message); }
+};
+$("reset").onclick = async () => {
+  if ($("reset").dataset.armed !== "1") {
+    $("reset").dataset.armed = "1"; $("reset").textContent = "Click again to reset everything";
+    setTimeout(() => { $("reset").dataset.armed = ""; $("reset").textContent = "Reset calibration"; }, 4000);
+    return;
+  }
+  try { renderCal((await api("/api/calibration/reset", {})).result); msg("Calibration reset.", true); refresh(); loadHistory(); }
+  catch (e) { msg(e.message); }
+  $("reset").dataset.armed = ""; $("reset").textContent = "Reset calibration";
+};
+// ---------------------------------------------------------------- trends
+const DAY = 86400, M_DEG = 111320, RADS = Math.PI / 180;
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const cssv = n => getComputedStyle(document.body).getPropertyValue(n).trim();
+const pad2 = v => String(v).padStart(2, "0");
+const mean = v => v.reduce((a, b) => a + b, 0) / v.length;
+const median = v => { const s = [...v].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const nightX = s => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) / 1000 / DAY;
+const fmtNight = x => { const d = new Date(x * DAY * 1000); return `${MON[d.getUTCMonth()]} ${d.getUTCDate()}`; };
+const fmtClock = t => { const d = new Date(t * 1000); return pad2(d.getHours()) + ":" + pad2(d.getMinutes()); };
+const sgn = (v, d = 1) => v == null ? "–" : (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(d);
+function alpha(c, a) {
+  if (c.startsWith("#")) {
+    const h = c.length === 4 ? [...c.slice(1)].map(x => x + x).join("") : c.slice(1, 7), v = parseInt(h, 16);
+    return `rgba(${v >> 16},${(v >> 8) & 255},${v & 255},${a})`;
+  }
+  return c.replace(/rgba?\(([^)]*?)(,[^,)]*)?\)/, (m, a3) => `rgba(${a3.split(",").slice(0, 3).join(",")},${a})`);
+}
+function niceRange(vals, minSpan, padF = 0.08) {
+  vals = vals.filter(v => v != null && isFinite(v));
+  if (!vals.length) return null;
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (hi - lo < minSpan) { const m = (hi + lo) / 2; lo = m - minSpan / 2; hi = m + minSpan / 2; }
+  const p = (hi - lo) * padF; return [lo - p, hi + p];
+}
+function niceStep(span, want) {
+  const raw = span / Math.max(1, want), mag = 10 ** Math.floor(Math.log10(raw));
+  return [1, 2, 5, 10].map(m => m * mag).find(s => s >= raw) || raw;
+}
+function canvasCtx(cv) {
+  const dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
+  g.font = "11px system-ui"; g.lineWidth = 1;
+  return [g, W, H];
+}
+function runs(rows, test) {               // consecutive minutes where test(row) holds -> [t0, t1]
+  const out = []; let a = null, prev = null;
+  for (const r of rows) {
+    if (test(r)) { if (a == null || r.t - prev > 90) { if (a != null) out.push([a - 30, prev + 30]); a = r.t; } prev = r.t; }
+    else if (a != null) { out.push([a - 30, prev + 30]); a = null; }
+  }
+  if (a != null) out.push([a - 30, prev + 30]);
+  return out;
+}
+
+// x/y chart: lines, dots, bars, shaded bands, hover tooltip, click
+function plot(cv, o) { cv._o = o; cv._draw = drawPlot; drawPlot(cv); hookHover(cv); }
+function drawPlot(cv) {
+  const o = cv._o, [g, W, H] = canvasCtx(cv);
+  const L = 46, R = o.yr ? 46 : 12, T = 10, B = 24, pw = W - L - R, ph = H - T - B;
+  const X = x => L + (x - o.x0) / ((o.x1 - o.x0) || 1) * pw;
+  const line = cssv("--line"), dim = cssv("--dim");
+  cv._pick = px => {
+    if (!o.items || !o.items.length) return null;
+    const xv = o.x0 + (px - L) / pw * (o.x1 - o.x0);
+    let bi = 0, bd = Infinity;
+    o.items.forEach((it, i) => { const d = Math.abs(it.x - xv); if (d < bd) { bd = d; bi = i; } });
+    return bi;
+  };
+  for (const b of o.bands || []) {
+    const a = Math.max(X(b[0]), L), z = Math.min(X(b[1]), L + pw);
+    if (z > a) { g.fillStyle = b[2]; g.fillRect(a, T, z - a, ph); }
+  }
+  g.strokeStyle = line; g.fillStyle = dim;
+  for (const t of o.xTicks(o.x0, o.x1, pw)) {
+    const x = X(t.x); g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + ph); g.stroke();
+    const w = g.measureText(t.label).width;
+    g.fillText(t.label, Math.min(Math.max(x - w / 2, 2), W - w - 2), H - 6);
+  }
+  if (o.empty) { g.fillText(o.empty, L + 10, T + 20); return; }
+  const Ys = {};
+  for (const [side, ax] of [["L", o.yl], ["R", o.yr]]) {
+    if (!ax || !ax.range) continue;
+    const [lo, hi] = ax.range, Y = v => T + (1 - (v - lo) / (hi - lo)) * ph; Ys[side] = Y;
+    g.fillStyle = dim;
+    const st = niceStep(hi - lo, 5);
+    for (let v = Math.ceil(lo / st) * st; v <= hi + 1e-9; v += st) {
+      const y = Y(v), s = ax.fmt(Math.abs(v) < st / 1e6 ? 0 : v);
+      if (side === "L") { g.strokeStyle = line; g.beginPath(); g.moveTo(L, y); g.lineTo(L + pw, y); g.stroke(); }
+      g.fillText(s, side === "L" ? L - 6 - g.measureText(s).width : L + pw + 6, y + 4);
+    }
+  }
+  g.save(); g.beginPath(); g.rect(L, T, pw, ph); g.clip();
+  for (const s of o.series) {
+    const Y = Ys[s.axis || "L"]; if (!Y) continue;
+    g.strokeStyle = g.fillStyle = s.color;
+    if (s.band) {                          // filled range between lo and hi, broken at gaps
+      const segs = []; let cur = [], prev = null;
+      for (const [x, lo, hi] of s.pts) {
+        if (lo == null || hi == null) continue;
+        if (prev != null && x - prev > (s.gap ?? Infinity)) { segs.push(cur); cur = []; }
+        cur.push([x, lo, hi]); prev = x;
+      }
+      segs.push(cur);
+      for (const sg of segs) {
+        if (!sg.length) continue;
+        g.beginPath();
+        sg.forEach(([x, , hi], i) => i ? g.lineTo(X(x), Y(hi)) : g.moveTo(X(x), Y(hi)));
+        for (let i = sg.length - 1; i >= 0; i--) g.lineTo(X(sg[i][0]) + (sg.length === 1 ? 2 : 0), Y(sg[i][1]));
+        g.closePath(); g.fill();
+        if (sg.length === 1) g.fillRect(X(sg[0][0]) - 1.5, Y(sg[0][2]), 3, Y(sg[0][1]) - Y(sg[0][2]));
+      }
+      continue;
+    }
+    if (s.bars) {
+      const bw = Math.max(2, pw / ((o.x1 - o.x0) || 1) * 0.6);
+      for (const [x, y] of s.pts) if (y != null) g.fillRect(X(x) - bw / 2, Y(y), bw, Y(0) - Y(y));
+      continue;
+    }
+    if (s.line !== false) {
+      g.lineWidth = s.width || 1.6; g.setLineDash(s.dash ? [5, 4] : []); g.beginPath();
+      let prev = null;
+      for (const [x, y] of s.pts) {
+        if (y == null) { prev = null; continue; }
+        if (prev != null && x - prev <= (s.gap ?? Infinity)) g.lineTo(X(x), Y(y)); else g.moveTo(X(x), Y(y));
+        prev = x;
+      }
+      g.stroke(); g.setLineDash([]); g.lineWidth = 1;
+    }
+    if (s.dots) for (const [x, y] of s.pts) if (y != null) { g.beginPath(); g.arc(X(x), Y(y), s.r || 2.6, 0, 7); g.fill(); }
+  }
+  if (cv._hi != null && o.items && o.items[cv._hi]) {
+    const x = X(o.items[cv._hi].x);
+    g.strokeStyle = cssv("--accent"); g.setLineDash([3, 3]);
+    g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + ph); g.stroke(); g.setLineDash([]);
+  }
+  g.restore();
+}
+
+// east/north scatter in metres, equal scale
+function scatter(cv, o) { cv._o = o; cv._draw = drawScatter; drawScatter(cv); hookHover(cv); }
+function drawScatter(cv) {
+  const o = cv._o, [g, W, H] = canvasCtx(cv), dim = cssv("--dim"), line = cssv("--line");
+  if (!o.items.length) { g.fillStyle = dim; g.fillText(o.empty || "No GPS fixes this night.", 12, 24); cv._pick = () => null; return; }
+  const L = 40, T = 10, B = 24, side = Math.min(W - L - 12, H - T - B);
+  const cx = L + (W - L - 12) / 2, cy = T + side / 2, S = side / 2 / o.ext;
+  const P = (e, n) => [cx + e * S, cy - n * S];
+  const st = niceStep(o.ext, 3);
+  g.strokeStyle = line; g.fillStyle = dim;
+  for (let v = -Math.floor(o.ext / st) * st; v <= o.ext + 1e-9; v += st) {
+    const [x] = P(v, 0), [, y] = P(0, v), lbl = (Math.abs(v) < 1e-9 ? 0 : +v.toFixed(2)) + "";
+    g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + side); g.stroke();
+    g.beginPath(); g.moveTo(cx - side / 2, y); g.lineTo(cx + side / 2, y); g.stroke();
+    g.fillText(lbl, x - g.measureText(lbl).width / 2, T + side + 14);
+    g.fillText(lbl, cx - side / 2 - 6 - g.measureText(lbl).width, y + 4);
+  }
+  g.fillText("N ↑   E →", cx + side / 2 - 58, T + 12);
+  const c = cssv("--chart"), t0 = o.items[0].t, t1 = o.items[o.items.length - 1].t || t0 + 1;
+  for (const it of o.items) {
+    const [x, y] = P(it.e, it.n);
+    g.fillStyle = alpha(c, 0.15 + 0.75 * (it.t - t0) / ((t1 - t0) || 1));
+    g.beginPath(); g.arc(x, y, 2.2, 0, 7); g.fill();
+  }
+  g.strokeStyle = cssv("--chart2"); g.lineWidth = 1.4;
+  g.beginPath(); g.arc(cx, cy, o.drms2 * S, 0, 7); g.stroke();
+  g.beginPath(); g.moveTo(cx - 5, cy); g.lineTo(cx + 5, cy); g.moveTo(cx, cy - 5); g.lineTo(cx, cy + 5); g.stroke();
+  if (cv._hi != null && o.items[cv._hi]) {
+    const [x, y] = P(o.items[cv._hi].e, o.items[cv._hi].n);
+    g.strokeStyle = cssv("--accent"); g.beginPath(); g.arc(x, y, 5, 0, 7); g.stroke();
+  }
+  g.lineWidth = 1;
+  cv._pick = (px, py) => {
+    let bi = null, bd = 400;
+    o.items.forEach((it, i) => { const [x, y] = P(it.e, it.n), d = (x - px) ** 2 + (y - py) ** 2; if (d < bd) { bd = d; bi = i; } });
+    return bi;
+  };
+}
+
+function hookHover(cv) {
+  if (cv._hooked) return; cv._hooked = true;
+  const tip = cv.parentElement.querySelector(".tip");
+  const at = ev => { const r = cv.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; };
+  cv.addEventListener("mousemove", ev => {
+    const [px, py] = at(ev), i = cv._pick ? cv._pick(px, py) : null;
+    if (i == null) { if (cv._hi != null) { cv._hi = null; tip.style.display = "none"; cv._draw(cv); } return; }
+    if (i !== cv._hi) { cv._hi = i; cv._draw(cv); tip.innerHTML = cv._o.tip(cv._o.items[i]); }
+    tip.style.display = "block";
+    const w = tip.offsetWidth, cw = cv.clientWidth;
+    tip.style.left = (px + 14 + w > cw ? Math.max(0, px - 14 - w) : px + 14) + "px";
+    tip.style.top = Math.max(0, py - tip.offsetHeight - 8) + "px";
+  });
+  cv.addEventListener("mouseleave", () => { tip.style.display = "none"; if (cv._o && cv._hi != null) { cv._hi = null; cv._draw(cv); } });
+  cv.addEventListener("click", ev => {
+    const [px, py] = at(ev), i = cv._pick ? cv._pick(px, py) : null;
+    if (i != null && cv._o.onclick) cv._o.onclick(cv._o.items[i]);
+  });
+}
+
+function dateTicks(a, b, pw) {
+  const want = Math.max(2, Math.floor(pw / 64)), span = b - a;
+  const st = [1, 2, 3, 7, 14, 28, 56, 91, 182].find(s => span / s <= want) || 365;
+  const out = [], first = Math.ceil(a);
+  for (let x = first; x <= b; x++) if ((x - first) % st === 0) out.push({ x, label: fmtNight(x) });
+  return out;
+}
+function clockTicks(a, b, pw) {
+  const want = Math.max(2, Math.floor(pw / 56)), span = (b - a) / 3600;
+  const st = [1, 2, 3, 4, 6, 12].find(s => span / s <= want) || 24, out = [];
+  for (let t = Math.ceil(a / 3600) * 3600; t <= b; t += 3600) {
+    const h = new Date(t * 1000).getHours();
+    if (h % st === 0) out.push({ x: t, label: fmtClock(t) });
+  }
+  return out;
+}
+
+let tData = null, nData = null;
+function tipNight(n) {
+  return `<b>${n.night}</b><br>Moon down: ${withB(n.sqm_moonless_median)}<br>All dark: ${withB(n.sqm_dark_median)}` +
+    `<br>Darkest: ${withB(n.sqm_best)}<br>Moon ${(n.moon_illum * 100).toFixed(0)}% ${n.moon_waxing ? "waxing" : "waning"}` +
+    (n.dark_hours != null ? `<br>Dark ${n.dark_hours.toFixed(1)} h, Moon down ${n.moonless_hours.toFixed(1)} h` : "");
+}
+function gpsRef(N) {
+  const G = N.filter(n => n.gps.fix_rows);
+  if (!G.length) return null;
+  const alts = G.map(n => n.gps.alt_m).filter(v => v != null);
+  const lat = mean(G.map(n => n.gps.lat)), lon = mean(G.map(n => n.gps.lon));
+  return { lat, lon, alt: alts.length ? mean(alts) : null, k: Math.cos(lat * RADS), n: G.length };
+}
+function gpsOff(g, ref) {
+  if (!g.fix_rows || !ref) return null;
+  return { e: (g.lon - ref.lon) * M_DEG * ref.k, n: (g.lat - ref.lat) * M_DEG,
+           a: g.alt_m != null && ref.alt != null ? g.alt_m - ref.alt : null };
+}
+
+function drawTrends() {
+  if (!tData) return;
+  const N = tData.nights, xs = N.map(n => nightX(n.night));
+  const x0 = xs.length ? xs[0] - 0.7 : 0, x1 = xs.length ? xs[xs.length - 1] + 0.7 : 1;
+  const items = N.map((n, i) => ({ x: xs[i], n }));
+  const empty = N.length ? null : "No nights logged yet.";
+  const open = it => openNight(it.n.night, true);
+  plot($("tSqm"), {
+    x0, x1, xTicks: dateTicks, items, empty, tip: it => tipNight(it.n), onclick: open,
+    yl: { range: niceRange(N.flatMap(n => [n.sqm_moonless_median, n.sqm_dark_median, n.sqm_best]), 0.5), fmt: v => v.toFixed(2) },
+    yr: { range: [0, 100], fmt: v => v.toFixed(0) + "%" },
+    series: [
+      { axis: "R", bars: true, color: alpha(cssv("--dim"), 0.28), pts: N.map((n, i) => [xs[i], n.moon_illum * 100]) },
+      { pts: N.map((n, i) => [xs[i], n.sqm_best]), color: cssv("--good"), dash: true, width: 1.2, gap: 1.5 },
+      { pts: N.map((n, i) => [xs[i], n.sqm_dark_median]), color: cssv("--chart2"), line: false, dots: true, r: 2.4 },
+      { pts: N.map((n, i) => [xs[i], n.sqm_moonless_median]), color: cssv("--chart"), dots: true, gap: 1.5 }]
+  });
+
+  const ref = gpsRef(N), off = N.map(n => gpsOff(n.gps, ref));
+  const E = off.map((o, i) => [xs[i], o && o.e]), Nn = off.map((o, i) => [xs[i], o && o.n]), A = off.map((o, i) => [xs[i], o && o.a]);
+  plot($("tGps"), {
+    x0, x1, xTicks: dateTicks, items, empty: empty || (ref ? null : "No GPS fixes logged yet."), onclick: open,
+    tip: it => {
+      const g = it.n.gps, o = gpsOff(g, ref);
+      if (!o) return `<b>${it.n.night}</b><br>No GPS fix`;
+      return `<b>${it.n.night}</b><br>East ${sgn(o.e, 2)} m, North ${sgn(o.n, 2)} m<br>Altitude ${f1(g.alt_m, 1)} m (${sgn(o.a, 1)})` +
+        `<br>Spread within night ${f1(g.h_spread_m, 2)} m<br>${f1(g.sats, 1)} sats, HDOP ${f1(g.hdop, 2)}<br>Fix ${g.fix_rows} of ${it.n.rows} min`;
+    },
+    yl: { range: niceRange([...E, ...Nn].map(p => p[1]), 2), fmt: v => v.toFixed(1) },
+    yr: { range: niceRange(A.map(p => p[1]), 2), fmt: v => v.toFixed(1) },
+    series: [
+      { pts: E, color: cssv("--chart"), dots: true, gap: 1.5 },
+      { pts: Nn, color: cssv("--good"), dots: true, dash: true, gap: 1.5 },
+      { axis: "R", pts: A, color: cssv("--chart2"), dots: true, gap: 1.5, width: 1.2 }]
+  });
+
+  // plain-language GPS summary
+  const S = $("tGpsSum");
+  if (!ref) S.textContent = "";
+  else {
+    const G = N.map((n, i) => ({ n, o: off[i] })).filter(x => x.o);
+    const hr = Math.sqrt(mean(G.map(x => x.o.e ** 2 + x.o.n ** 2)));
+    const ar = G.some(x => x.o.a != null) ? Math.sqrt(mean(G.filter(x => x.o.a != null).map(x => x.o.a ** 2))) : null;
+    const wander = median(G.map(x => x.n.gps.h_spread_m));
+    let jump = null;
+    for (let i = 1; i < G.length; i++) {
+      const d = Math.hypot(G[i].o.e - G[i - 1].o.e, G[i].o.n - G[i - 1].o.n);
+      if (!jump || d > jump.d) jump = { d, a: G[i - 1].n.night, b: G[i].n.night };
+    }
+    const moved = jump && jump.d > Math.max(5, 3 * wander);
+    S.innerHTML = `Average of ${G.length} night${G.length === 1 ? "" : "s"}: ${ref.lat.toFixed(6)}, ${ref.lon.toFixed(6)}` +
+      (ref.alt != null ? `, ${ref.alt.toFixed(1)} m` : "") + `. Nightly averages sit ${hr.toFixed(1)} m (RMS) from that` +
+      (ar != null ? ` and ${ar.toFixed(1)} m in altitude` : "") + `; within one night the fix typically wanders ${wander.toFixed(1)} m.` +
+      (jump ? ` Largest change between logged nights: ${jump.d.toFixed(1)} m, ${jump.a} → ${jump.b}` +
+        (moved ? ", more than normal GPS wander, so the meter or antenna probably moved." : ", within normal GPS wander.") : "");
+  }
+
+  // table, newest first
+  const tb = $("tTable").tBodies[0];
+  tb.innerHTML = N.length ? "" : '<tr><td colspan="11" style="color:var(--dim)">No nights logged yet.</td></tr>';
+  for (const n of [...N].reverse()) {
+    const tr = document.createElement("tr"), g = n.gps;
+    tr.dataset.night = n.night;
+    tr.innerHTML = `<td>${n.night}</td><td>${(n.moon_illum * 100).toFixed(0)}%</td><td class="wide">${f1(n.dark_hours)}</td>
+      <td>${f1(n.sqm_moonless_median, 2)}</td><td>${fB(n.sqm_moonless_median)}</td><td class="wide">${f1(n.sqm_dark_median, 2)}</td><td class="wide">${f1(n.sqm_best, 2)}</td>
+      <td class="wide">${n.temp_c == null ? "–" : toT(n.temp_c).toFixed(1)}</td>
+      <td>${g.fix_rows ? f1(g.h_spread_m, 1) + " m" : "no fix"}</td><td class="wide">${g.fix_rows ? f1(g.alt_m, 1) + " m" : "–"}</td>
+      <td class="wide">${f1(g.sats, 1)}</td>`;
+    tr.onclick = () => openNight(n.night, true);
+    tb.appendChild(tr);
+  }
+  markNight();
+}
+
+function markNight() {
+  for (const tr of $("tTable").tBodies[0].rows) tr.classList.toggle("on", tr.dataset.night === $("tNight").value);
+}
+
+function drawNight() {
+  const d = nData, R = d ? d.rows : [];
+  const x0 = R.length ? R[0].t : 0, x1 = R.length ? Math.max(R[R.length - 1].t, x0 + 60) : 1;
+  const bands = [...runs(R, r => r.sun_alt != null && r.sun_alt >= -18).map(b => [...b, alpha(cssv("--dim"), 0.22)]),
+                 ...runs(R, r => r.moon_alt != null && r.moon_alt > 0).map(b => [...b, alpha(cssv("--chart2"), 0.16)])];
+  const items = R.map(r => ({ x: r.t, r }));
+  plot($("nSqm"), {
+    x0, x1, xTicks: clockTicks, items, bands, empty: R.length ? null : "Pick a night.",
+    tip: it => { const r = it.r; return `<b>${fmtClock(r.t)}</b><br>${f1(r.mpsas, 2)} mag/arcsec²` + (r.mpsas != null ? `<br>Bortle ${fB(r.mpsas)}` : "") +
+      `<br>${r.temp_c == null ? "–" : toT(r.temp_c).toFixed(1)} ${TU()}, ${f1(r.rh, 0)}% RH` +
+      (r.sun_alt != null ? `<br>Sun ${r.sun_alt.toFixed(1)}°, Moon ${r.moon_alt.toFixed(1)}°` : ""); },
+    yl: { range: niceRange(R.map(r => r.mpsas), 0.5), fmt: v => v.toFixed(2) },
+    yr: { range: niceRange(R.map(r => r.temp_c == null ? null : toT(r.temp_c)), 2), fmt: v => v.toFixed(0) },
+    series: [{ pts: R.map(r => [r.t, r.mpsas]), color: cssv("--chart"), gap: 180 },
+             { axis: "R", pts: R.map(r => [r.t, r.temp_c == null ? null : toT(r.temp_c)]), color: cssv("--chart2"), gap: 180, width: 1.2 }]
+  });
+
+  const F = R.filter(r => r.lat != null && r.lon != null);
+  let sc = { items: [], ext: 2, drms2: 0 };
+  if (F.length) {
+    const lat0 = mean(F.map(r => r.lat)), lon0 = mean(F.map(r => r.lon)), k = Math.cos(lat0 * RADS);
+    const its = F.map(r => ({ t: r.t, r, e: (r.lon - lon0) * M_DEG * k, n: (r.lat - lat0) * M_DEG }));
+    const drms2 = 2 * Math.sqrt(mean(its.map(i => i.e ** 2 + i.n ** 2)));
+    const ext = Math.max(2, drms2 * 1.1, ...its.map(i => Math.max(Math.abs(i.e), Math.abs(i.n)))) * 1.08;
+    sc = { items: its, ext, drms2 };
+  }
+  scatter($("nScatter"), { ...sc, tip: it => `<b>${fmtClock(it.t)}</b><br>East ${sgn(it.e, 2)} m<br>North ${sgn(it.n, 2)} m` +
+    `<br>Altitude ${f1(it.r.alt, 1)} m<br>${f1(it.r.sats, 0)} sats, HDOP ${f1(it.r.hdop, 2)}` });
+
+  const sats = F.map(r => r.sats).filter(v => v != null);
+  plot($("nAlt"), {
+    x0, x1, xTicks: clockTicks, items: F.map(r => ({ x: r.t, r })), empty: F.length ? null : "No GPS fixes this night.",
+    tip: it => `<b>${fmtClock(it.r.t)}</b><br>Altitude ${f1(it.r.alt, 1)} m<br>${f1(it.r.sats, 0)} sats, HDOP ${f1(it.r.hdop, 2)}`,
+    yl: { range: niceRange(F.map(r => r.alt), 4), fmt: v => v.toFixed(0) },
+    yr: { range: [0, sats.length ? Math.max(...sats) + 2 : 12], fmt: v => v.toFixed(0) },
+    series: [{ pts: F.map(r => [r.t, r.alt]), color: cssv("--chart2"), gap: 180, width: 1.2 },
+             { axis: "R", pts: F.map(r => [r.t, r.sats]), color: cssv("--good"), gap: 180, width: 1.2 }]
+  });
+
+  const n = tData && tData.nights.find(x => x.night === (d && d.night)), kv = $("nKv");
+  if (!d || !n) { kv.innerHTML = ""; return; }
+  const g = n.gps, row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
+  kv.innerHTML =
+    row("Logged", `${R.length} min, ${R.length ? fmtClock(R[0].t) + "–" + fmtClock(R[R.length - 1].t) : "–"}`) +
+    (n.dark_hours != null ? row("Astronomical darkness", `${n.dark_hours.toFixed(1)} h, Moon down ${n.moonless_hours.toFixed(1)} h`)
+                          : row("Astronomical darkness", "unknown (no location yet)")) +
+    row("Median, Moon down", withB(n.sqm_moonless_median)) + row("Median, all dark time", withB(n.sqm_dark_median)) +
+    row("Darkest (95th percentile)", withB(n.sqm_best)) +
+    row("Moon", `${(n.moon_illum * 100).toFixed(0)}% lit, ${n.moon_waxing ? "waxing" : "waning"}`) +
+    row("Temperature / RH", `${n.temp_c == null ? "–" : toT(n.temp_c).toFixed(1) + " " + TU()} / ${f1(n.rh, 0)}%`) +
+    (g.fix_rows ? row("GPS fixes", `${g.fix_rows} of ${n.rows} min`) +
+      row("Position", `${g.lat.toFixed(6)}, ${g.lon.toFixed(6)}`) +
+      row("Wander (1σ horizontal / altitude)", `${f1(g.h_spread_m, 2)} m / ${f1(g.alt_spread_m, 2)} m`) +
+      row("Altitude", `${f1(g.alt_m, 1)} m / ${(g.alt_m * 3.28084).toFixed(0)} ft`) +
+      row("Satellites / HDOP", `${f1(g.sats, 1)} / ${f1(g.hdop, 2)}`) : row("GPS", "no fix this night"));
+}
+
+async function openNight(date, scroll) {
+  if (!date) { nData = null; drawNight(); return; }
+  $("tNight").value = date; markNight();
+  try { nData = await api(`/api/night?date=${date}`); } catch (e) { nData = null; }
+  drawNight();
+  if (scroll) $("tNight").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+async function loadTrends() {
+  try { tData = await api(`/api/trends?nights=${$("tNights").value}`); }
+  catch (e) {
+    const why = e.message === OLD_APP ? OLD_APP : "Couldn't load trends: " + e.message;
+    $("tTable").tBodies[0].innerHTML = `<tr><td colspan="11" style="color:var(--bad)">${why}</td></tr>`;
+    return;
+  }
+  const sel = $("tNight"), keep = sel.value;
+  sel.innerHTML = [...tData.nights].reverse().map(n => `<option value="${n.night}">${n.night}</option>`).join("");
+  const pick = tData.nights.some(n => n.night === keep) ? keep : (tData.nights.length ? tData.nights[tData.nights.length - 1].night : "");
+  $("ephem").textContent = tData.ephemeris ? `Sun and Moon positions: ${tData.ephemeris}.` : "";
+  drawTrends();
+  openNight(pick, false);
+}
+function redrawTrends() { drawTrends(); drawNight(); }
+$("tNights").onchange = loadTrends;
+$("tNight").onchange = () => openNight($("tNight").value, false);
+
+// ---------------------------------------------------------------- log files
+function lmsg(text, ok) { const m = $("lmsg"); m.textContent = text; m.className = ok ? "ok" : "err"; }
+function size(b) { return b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(1)} KB` : `${(b / 1048576).toFixed(1)} MB`; }
+function arm(btn, label, armedLabel, action) {
+  // two clicks to delete: the first arms the button for 4 s
+  if (btn.dataset.armed !== "1") {
+    btn.dataset.armed = "1"; btn.textContent = armedLabel;
+    btn._t = setTimeout(() => { btn.dataset.armed = ""; btn.textContent = label; }, 4000);
+    return;
+  }
+  clearTimeout(btn._t); btn.dataset.armed = ""; btn.textContent = label;
+  action();
+}
+function selected() { return [...document.querySelectorAll("#logs input[data-name]:checked")].map(c => c.dataset.name); }
+function updateSel() {
+  const n = selected().length;
+  $("delSel").disabled = !n;
+  $("delSel").textContent = n ? `Delete selected (${n})` : "Delete selected";
+}
+
+async function loadLogs() {
+  try {
+    const d = await api("/api/logs");
+    $("logTotal").textContent = `${d.files.length} file${d.files.length === 1 ? "" : "s"} · ${size(d.total_bytes)}`;
+    if (document.activeElement !== $("retDays")) $("retDays").value = d.retention_days;
+    if (!$("olderDate").value) $("olderDate").value = d.tonight;
+    const keep = new Set(selected());
+    const tb = $("logs");
+    tb.innerHTML = d.files.length ? "" : '<tr><td colspan="7" style="color:var(--dim)">No log files yet.</td></tr>';
+    for (const f of d.files) {
+      const tr = document.createElement("tr");
+      const url = "/logs/" + encodeURIComponent(f.name);
+      tr.innerHTML = `<td class="sel"><input type="checkbox" data-name="${f.name}"${keep.has(f.name) ? " checked" : ""}></td>
+        <td><a href="${url}" download>${f.name}</a>${f.current ? '<span class="now">tonight</span>' : ""}</td>
+        <td class="wide">${f.night || f.date + " (older format)"}</td><td class="wide">${f.rows ?? "–"}</td><td>${size(f.bytes)}</td>
+        <td class="wide">${f.modified.replace("T", " ").slice(0, 16)}</td>
+        <td><div class="row"><a class="wide" href="${url}" download>Download</a>
+          <button class="danger" data-del="${f.name}">Delete</button></div></td>`;
+      tb.appendChild(tr);
+    }
+    tb.querySelectorAll("input[data-name]").forEach(c => c.onchange = updateSel);
+    tb.querySelectorAll("button[data-del]").forEach(b => b.onclick = () =>
+      arm(b, "Delete", "Click again", () => deleteNames([b.dataset.del])));
+    $("selAll").checked = d.files.length > 0 && keep.size === d.files.length;
+    updateSel();
+  } catch (e) { lmsg(e.message); }
+}
+
+async function deleteNames(names) {
+  try {
+    const r = (await api("/api/logs/delete", { names })).result;
+    lmsg(`Deleted ${r.deleted.length} file${r.deleted.length === 1 ? "" : "s"}.` +
+         (r.missing.length ? ` Not found: ${r.missing.join(", ")}` : ""), !r.missing.length);
+  } catch (e) { lmsg(e.message); }
+  resetPreview(); loadLogs();
+}
+
+function resetPreview() {
+  $("olderGo").disabled = true; $("olderGo").dataset.armed = ""; $("olderGo").textContent = "Delete";
+  $("preview").textContent = "Pick a date: every night before it is deleted, that night and later ones are kept.";
+}
+$("olderDate").onchange = resetPreview;
+$("olderPreview").onclick = async () => {
+  const date = $("olderDate").value;
+  if (!date) return lmsg("Pick a date first.");
+  try {
+    const m = (await api("/api/logs/delete_older", { date, dry_run: true })).result.matched;
+    $("preview").innerHTML = m.length
+      ? `${m.length} file${m.length === 1 ? "" : "s"} older than <code>${date}</code>: ` + m.map(n => `<code>${n}</code>`).join(", ")
+      : `Nothing is older than <code>${date}</code>.`;
+    $("olderGo").disabled = !m.length;
+    $("olderGo").textContent = m.length ? `Delete ${m.length}` : "Delete";
+  } catch (e) { lmsg(e.message); }
+};
+$("olderGo").onclick = () => {
+  const label = $("olderGo").textContent;
+  arm($("olderGo"), label, "Click again to delete", async () => {
+    try {
+      const r = (await api("/api/logs/delete_older", { date: $("olderDate").value, dry_run: false })).result;
+      lmsg(`Deleted ${r.deleted.length} file${r.deleted.length === 1 ? "" : "s"} older than ${$("olderDate").value}.`, true);
+    } catch (e) { lmsg(e.message); }
+    resetPreview(); loadLogs();
+  });
+};
+$("selAll").onchange = () => {
+  document.querySelectorAll("#logs input[data-name]").forEach(c => c.checked = $("selAll").checked);
+  updateSel();
+};
+$("delSel").onclick = () => {
+  const names = selected(), label = $("delSel").textContent;
+  arm($("delSel"), label, `Click again to delete ${names.length}`, () => deleteNames(names));
+};
+$("retSave").onclick = async () => {
+  try {
+    const days = Math.max(0, Math.floor(+$("retDays").value || 0));
+    await api("/api/logs/retention", { days });
+    lmsg(days ? `Files older than ${days} days are now deleted automatically.` : "Automatic deletion is off; files are kept until you delete them.", true);
+    loadLogs();
+  } catch (e) { lmsg(e.message); }
+};
+
+$("hours").onchange = loadHistory;
+window.addEventListener("resize", () => { drawHistory(); redrawTrends(); });
+
+refresh(); loadHistory(); loadLogs(); loadTrends();
+setInterval(refresh, 3000);
+setInterval(loadHistory, 30000);
+setInterval(loadLogs, 60000);
+setInterval(loadTrends, 300000);
+// this computer's clock, as the last-resort time reference when the board has neither GPS nor network time
+const sendClock = () => api("/api/time/browser", { t: Date.now() }).catch(() => {});
+sendClock(); setInterval(sendClock, 60000);
+</script>
+</body>
+</html>

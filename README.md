@@ -8,6 +8,19 @@ The board serves a web UI with live readings, history and calibration, an **ASCO
 ObservingConditions** device (no Windows driver needed), and the raw GPS **NMEA stream over
 TCP**.
 
+| | |
+|---|---|
+| ![The meter from the USB-C side](docs/images/case_hero.png) | ![The antenna and thermo pod side](docs/images/case_antenna_side.png) |
+| ![On the 10° tilt mount, clamped to a sheet-metal lip](docs/images/case_on_mount.png) | ![Exploded view of the parts](docs/images/case_exploded.png) |
+
+Renders of the current CAD (light PETG body, black tube and window cap, TPU rain boots in orange).
+More in [`docs/images/`](docs/images/).
+
+**Try the web page:** [`docs/demo/`](docs/demo/) is the real web UI running on two years of
+simulated readings at a sample location; the buttons that would change the board show a notice
+instead. With GitHub Pages turned on for the `docs` folder it opens at
+`https://bluecough.github.io/sqm-meter/demo/`.
+
 ## Repository layout
 
 ```
@@ -27,6 +40,9 @@ cad/
 ├── mount.py             optional tilt mount for a sheet-metal lip
 └── requirements.txt
 stl/                     print files, rebuilt by GitHub Actions from cad/sqm_case.py
+docs/
+├── images/              renders of the case
+└── demo/                the web UI on simulated data (opens without a board)
 ```
 
 ## Print files
