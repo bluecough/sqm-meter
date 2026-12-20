@@ -66,11 +66,14 @@ BOOT_SNOUT = 10.0                    # snout length outside the flange (hugs the
 BOOT_FL_W, BOOT_FL_T = 24.0, 1.2     # flange width and edge thickness (height follows from a 45-degree shoulder)
 BOOT_BARB = 0.35                     # catch behind the wall's inner face (squeezes through the window)
 # TPU rain boot over the tube's twist-lock collar (tube_boot_TPU.stl): grips the lid collar's
-# outside, roofs it over at 45 degrees and seals onto the tube body with a sleeve.
+# outside, roofs it over at 45 degrees and rises as a chimney round the tube to just under the
+# window cap, so the cap overhangs it. The chimney clears the cap lugs at the tube top, so the
+# boot slides on from the top.
 TBOOT_GRIP = 0.3                     # skirt inner radius this much under the collar's outer radius
 TBOOT_WALL = 1.2                     # skirt and roof wall (kept thin: the GPS antenna stands close by)
-TBOOT_SLEEVE_GRIP = 0.3              # sleeve inner radius this much under the tube's
-TBOOT_SLEEVE_H = 5.0                 # sleeve height on the tube body
+TBOOT_LUG_CLR = 0.5                  # chimney inner radius over the tube-top cap collar
+TBOOT_CHIMNEY_WALL = 1.4             # stays inside the window cap's 20.5 mm radius
+TBOOT_CAP_GAP = 0.75                 # chimney top below the window cap's bottom edge
 TBOOT_ROOF_CLR = 0.8                 # roof underside clearance over the collar top
 
 IX = BX + BRD_L + 2.5     # inner length
@@ -612,22 +615,25 @@ def make_usb_boot():
 
 def make_tube_boot():
     """Rain boot for the tube's bayonet collar, as fitted with z = 0 at the lid top (prints that
-    way up: skirt rim on the bed, 45-degree roof, sleeve on top). It stays put while the tube turns."""
+    way up: skirt rim on the bed, 45-degree roof, chimney on top). It stays put while the tube
+    turns; the window cap overhangs the chimney top, so rain runs off the cap onto the roof."""
     r_si = BAY_RCO - TBOOT_GRIP                       # skirt inner (stretches over the collar)
     r_so = r_si + TBOOT_WALL
-    r_vi = TUBE_RO - TBOOT_SLEEVE_GRIP                # sleeve inner (seals on the tube body)
-    r_vo = r_vi + TBOOT_WALL + 0.4
+    r_vi = WB_COLLAR_R + TBOOT_LUG_CLR                # chimney inner: slides over the cap collar
+    r_vo = r_vi + TBOOT_CHIMNEY_WALL
     z_r0 = BAY_LIP_TOP - LID_TOP + TBOOT_ROOF_CLR     # roof underside at the skirt
     t45 = TBOOT_WALL * math.sqrt(2)                   # vertical thickness of a 45-degree wall
-    z_r1 = z_r0 + (r_si - r_vo)                       # roof underside reaches the sleeve
-    z_top = z_r1 + t45 + TBOOT_SLEEVE_H
+    z_r1 = z_r0 + (r_si - r_vo)                       # roof underside reaches the chimney
+    cap_bottom = make_cap().bounding_box()[2] + (BAY_ZB0 - LID_TOP)
+    z_top = cap_bottom - TBOOT_CAP_GAP
     skirt = cyl(0, 0, 0, z_r0 + t45, r_so)
     roof = cyl(0, 0, z_r0 + t45 - 0.01, z_r1 + t45, r_so, r_vo)      # outside of the 45-degree roof
-    sleeve = cyl(0, 0, z_r1 + t45 - 0.01, z_top, r_vo)
+    chimney = cyl(0, 0, z_r1 + t45 - 0.01, z_top - 0.6, r_vo)
+    rim = cyl(0, 0, z_top - 0.61, z_top, r_vo, r_vi + 0.4)            # top slopes outward: drips run off
     hollow = (cyl(0, 0, -1, z_r0, r_si)                                # over the collar
               + cyl(0, 0, z_r0 - 0.01, z_r0 + (r_si - r_vi), r_si, r_vi)   # under the roof, 45 degrees
               + cyl(0, 0, -1, z_top + 1, r_vi))                        # round the tube
-    return (skirt + roof + sleeve) - hollow
+    return (skirt + roof + chimney + rim) - hollow
 
 def make_gasket():
     """Flat ring with a trapezoid bead directly under the cap's pads."""

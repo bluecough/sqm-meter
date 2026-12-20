@@ -125,18 +125,18 @@ M3 × 10–14 mm; socket-head cap screws are too tall to sit flush.
 
 `tube_boot_TPU.stl` keeps rain out of the tube's twist-lock. Without it, water can run in through
 the three entry gaps in the lid collar and sit around the flange. The boot's skirt stretches over the
-outside of the lid collar, a 45-degree roof covers the gaps and sheds water outward, and a sleeve
-at the top seals on the tube body. The boot stays put on the lid; the tube turns inside it.
+outside of the lid collar, a 45-degree roof covers the gaps and sheds water outward, and a chimney
+rises round the tube to just under the window cap. The cap overhangs the chimney, so rain runs off
+the cap onto the roof and off the lid. The boot stays put on the lid; the tube turns inside it.
 
 1. Fit the tube in the lid and twist it locked as usual, with the window cap **off**.
-2. Slide the boot down over the top of the tube (the sleeve stretches over the window collar at the
-   top), then push the skirt down over the lid collar until it sits on the lid.
-3. Put the window cap back on.
+2. Slide the boot down over the top of the tube (the chimney clears the collar the cap locks onto),
+   then push the skirt down over the lid collar until it sits on the lid.
+3. Put the window cap back on. Its bottom edge ends 0.75 mm above the chimney.
 
-To take the tube out, peel the skirt off the lid collar first, then twist the tube out (the boot
-can stay on it). The boot's outside is only about 0.5 mm from the GPS antenna, so if your antenna
-is wider than 27.5 mm, check that it clears. It sits well below the tube top, out of the sensor's
-view.
+To take the tube out, peel the skirt off the lid collar, then twist the tube out with the boot
+loose on it. The boot's outside is only about 0.5 mm from the GPS antenna, so if your antenna is
+wider than 27.5 mm, check that it clears. It sits below the tube top, out of the sensor's view.
 
 ## USB-C rain boot
 
