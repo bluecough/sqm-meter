@@ -275,3 +275,84 @@ def series(path, to_mpsas, fallback_site):
         for k in ("mpsas", "logged_mpsas"):
             r[k] = _r(r[k], 3)
     return {"site": list(site) if site else None, "rows": rows, "gps": gps_stats(rows)}
+
+
+# ---------------------------------------------------------------- tonight: rise, set and twilight times
+SUN_EVENTS = [(-0.833, "sunset", "sunrise"), (-6.0, "civil_dusk", "civil_dawn"),
+              (-12.0, "nautical_dusk", "nautical_dawn"), (-18.0, "astro_dusk", "astro_dawn")]
+HORIZON = -0.833          # rise/set: top limb on the horizon with standard refraction
+
+def _alts_grid(t0, t1, lat, lon, step=120.0):
+    import numpy as np
+    t = np.arange(t0, t1 + step, step)
+    if _sky["ok"]:
+        sa, ma = _sky_alts(t, lat, lon)
+    else:
+        sa = np.array([sun_alt(x, lat, lon) for x in t]); ma = np.array([moon_alt(x, lat, lon) for x in t])
+    return t, np.asarray(sa, float), np.asarray(ma, float)
+
+def _crossings(t, a, level):
+    """(time, rising?) for every crossing of level, linearly interpolated between samples."""
+    out = []
+    for i in range(len(a) - 1):
+        d0, d1 = a[i] - level, a[i + 1] - level
+        if d0 == 0 or d0 * d1 < 0:
+            f = d0 / (d0 - d1) if d0 != d1 else 0.0
+            out.append((float(t[i] + f * (t[i + 1] - t[i])), d1 > d0))
+    return out
+
+def _intervals(t, ok, edges):
+    """Runs where ok[] is true, with each end moved to the nearest exact crossing time."""
+    runs, start = [], None
+    for i, v in enumerate(ok):
+        if v and start is None:
+            start = i
+        if not v and start is not None:
+            runs.append((start, i - 1)); start = None
+    if start is not None:
+        runs.append((start, len(ok) - 1))
+    def snap(x, lo, hi):
+        c = [e for e in edges if lo <= e <= hi]
+        return min(c, key=lambda e: abs(e - x)) if c else x
+    step = t[1] - t[0]
+    return [[snap(float(t[a]), float(t[a]) - step, float(t[a])) if a > 0 else float(t[a]),
+             snap(float(t[b]), float(t[b]), float(t[b]) + step) if b < len(t) - 1 else float(t[b])] for a, b in runs]
+
+def tonight(t0, t1, lat, lon, now):
+    """Sun and Moon events for the night window t0..t1 (local noon to noon)."""
+    t, sa, ma = _alts_grid(t0, t1, lat, lon)
+    events = []
+    for level, down, up in SUN_EVENTS:
+        for tc, rising in _crossings(t, sa, level):
+            events.append({"key": up if rising else down, "t": round(tc)})
+    moon = [{"key": "moonrise" if r else "moonset", "t": round(tc)} for tc, r in _crossings(t, ma, HORIZON)]
+    events = sorted(events + moon, key=lambda e: e["t"])
+    astro = [tc for tc, _ in _crossings(t, sa, -18.0)]
+    mh = [tc for tc, _ in _crossings(t, ma, HORIZON)]
+    dark = _intervals(t, sa < -18.0, astro)
+    moonless = _intervals(t, (sa < -18.0) & (ma < HORIZON), astro + mh)
+    ref = (dark[0][0] + dark[0][1]) / 2 if dark else (t0 + t1) / 2
+    illum, waxing = moon_illum(ref)
+    import numpy as np
+    s_now = float(np.interp(now, t, sa)) if t0 <= now <= t1 else sun_alt(now, lat, lon)
+    m_now = float(np.interp(now, t, ma)) if t0 <= now <= t1 else moon_alt(now, lat, lon)
+    phase = ("day" if s_now > HORIZON else "civil" if s_now > -6 else "nautical" if s_now > -12
+             else "astronomical" if s_now > -18 else "dark")
+    r = lambda iv: [[round(a), round(b)] for a, b in iv]
+    # the night as runs of one phase each (for the timeline bar), edges snapped to the event times
+    cls = np.select([sa > HORIZON, sa > -6, sa > -12, sa > -18], [0, 1, 2, 3], 4)
+    names = ["day", "civil", "nautical", "astronomical", "dark"]
+    sun_t = sorted(e["t"] for e in events if e["key"] not in ("moonrise", "moonset"))
+    phases = []
+    for k in range(5):
+        for a, b in _intervals(t, cls == k, sun_t):
+            phases.append([round(a), round(b), names[k]])
+    phases.sort()
+    moon_up = _intervals(t, ma > HORIZON, mh)
+    return {"events": events, "phases": phases, "moon_up": r(moon_up), "dark": r(dark), "dark_moonless": r(moonless),
+            "dark_hours": round(sum(b - a for a, b in dark) / 3600, 2),
+            "moonless_hours": round(sum(b - a for a, b in moonless) / 3600, 2),
+            "moon_illum": round(illum, 3), "moon_waxing": bool(waxing),
+            "now": {"sun_alt": round(s_now, 1), "moon_alt": round(m_now, 1), "phase": phase,
+                    "moon_up": m_now > HORIZON},
+            "sun_min_alt": round(float(sa.min()), 1), "sun_max_alt": round(float(sa.max()), 1)}

@@ -388,6 +388,7 @@ quality, Bortle class):
 | `…/api/say?what=dew` | "Humidity is 88 percent. The dew point is 34 degrees, 4 degrees below the air temperature of 38…" |
 | `…/api/say?what=gps` | "GPS has a 3D fix with 9 satellites, at 40.75 degrees north…" |
 | `…/api/say?what=time` | "The clock is correct, checked against GPS." |
+| `…/api/say?what=tonight` | "Sunset is at 4:30 PM. Astronomical darkness runs from 6:09 PM to 5:37 AM. The Moon is 80 percent lit, sets at 3:17 AM…" |
 | `…/api/say` | all of sky, weather and GPS |
 
 They answer in the units picked with the **°F / °C** switch at the top of the web page
@@ -397,6 +398,17 @@ URL** with one of the URLs → add **Speak Text** with *Contents of URL* → nam
 humidity?" can't be changed, so for humidity with the dew point and the gap to the air
 temperature, make a shortcut from the `what=dew` URL and call it something like "Dew check". It needs the phone on your home Wi-Fi (or a
 VPN to it).
+
+## Tonight card
+
+The **Tonight** card on the web page lists the night's sunset, the ends of civil, nautical and
+astronomical twilight (Sun 6°, 12° and 18° below the horizon), the morning twilights, sunrise,
+moonrise and moonset, the hours of astronomical darkness, the stretch that is dark with the
+Moon down, and how much of the Moon is lit. A bar shows the night from noon to noon, shaded by
+how bright the sky is, with the Moon's time above the horizon under it and a line at now. The
+times come from the same JPL ephemeris as Trends, at the GPS position (or the ZIP / entered
+location), and show in the viewing device's local time. The web page also tells the board its
+time zone, so Siri speaks the times locally (`what=tonight` above).
 
 ## Log files
 

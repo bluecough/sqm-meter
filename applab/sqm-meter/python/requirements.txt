@@ -2,3 +2,5 @@
 # Sun and Moon positions from NASA JPL's DE421 ephemeris (the data file comes in skyfield-data).
 skyfield>=1.49
 skyfield-data>=7
+# time zone names for spoken times (Siri), in case the container has none
+tzdata>=2024.1

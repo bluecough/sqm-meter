@@ -21,12 +21,13 @@ calibration (zero point, offset, dark), keeps history, logs CSV, and serves:
   GET  /api/logs                  list of log files
   GET  /api/trends?nights=30      one summary per night (SQM, Moon, weather, GPS); 0 = all nights
   GET  /api/night?date=YYYY-MM-DD per-minute SQM, Sun/Moon altitude and GPS for one night
+  GET  /api/tonight               sunset, twilight, sunrise, moonrise/set and dark windows tonight
   GET  /logs/<name>               download one log file
   POST /api/logs/delete           {"names": ["sqm_2026-12-01.csv", ...]}
   POST /api/logs/delete_older     {"date": "2026-12-01", "dry_run": true}  files older than the date
   POST /api/logs/retention        {"days": 365}   0 = keep forever
   GET  /api/say?what=all          one spoken sentence or three, for Siri Shortcuts:
-                                  what = all | sky | weather | dew | gps | time, units = us | metric
+                                  what = all | sky | weather | dew | gps | time | tonight, units = us | metric
                                   (default: the °F / °C choice on the web page)
   POST /api/settings/units        {"unit": "C"}   temperature units for the page and Siri
   GET  /api/time                  clock status: GPS / NTP offsets, correction in use
@@ -170,6 +171,14 @@ def night_of(ts):
     site = current_site()
     off = site[1] / 15.0 * 3600 if site else time.localtime(ts).tm_gmtoff
     return datetime.fromtimestamp(ts + off - 12 * 3600, timezone.utc).date()
+
+def night_window(ts):
+    """(night date, start, end): local noon to noon, the same boundaries as the log files."""
+    site = current_site()
+    off = site[1] / 15.0 * 3600 if site else time.localtime(ts).tm_gmtoff
+    d = night_of(ts)
+    t0 = datetime(d.year, d.month, d.day, 12, tzinfo=timezone.utc).timestamp() - off
+    return d, t0, t0 + 86400
 
 def night_file(ts):
     return os.path.join(LOG_DIR, f"sqm_{night_of(ts).isoformat()}.csv")
@@ -553,6 +562,78 @@ def view_env():
 def _deg(v, pos, neg):
     return f"{abs(v):.2f} degrees {pos if v >= 0 else neg}"
 
+tonight_cache = {}
+
+def view_tonight():
+    site = current_site()
+    if not site:
+        return {"ok": False, "error": "no location yet: wait for a GPS fix or enter a ZIP code"}
+    now = wallclock()
+    d, t0, t1 = night_window(now)
+    key = (d.isoformat(), round(site[0], 2), round(site[1], 2), trends.backend())
+    if key not in tonight_cache:
+        tonight_cache.clear()
+        tonight_cache[key] = trends.tonight(t0, t1, site[0], site[1], now)
+    out = dict(tonight_cache[key])
+    out["now"] = trends.tonight(now - 60, now + 60, site[0], site[1], now)["now"]   # cheap: 2 samples
+    out.update(night=d.isoformat(), start=round(t0), end=round(t1), site_source=site[2],
+               ephemeris=trends.backend())
+    return out
+
+def local_tz():
+    """The viewer's time zone, sent by the web page, for spoken times (the app's container is UTC)."""
+    name = settings.get("tz")
+    if name:
+        try:
+            from zoneinfo import ZoneInfo
+            return ZoneInfo(name)
+        except Exception:
+            pass
+    if settings.get("tz_offset_min") is not None:
+        return timezone(timedelta(minutes=settings["tz_offset_min"]))
+    return None
+
+def _spoken_time(t):
+    tz = local_tz()
+    d = datetime.fromtimestamp(t, tz) if tz else datetime.fromtimestamp(t, timezone.utc)
+    s = d.strftime("%I:%M %p").lstrip("0")
+    return s if tz else s + " UTC"
+
+def say_tonight():
+    v = view_tonight()
+    if v.get("ok") is False:
+        return "I don't know where the meter is yet, so I can't work out tonight's times."
+    ev = {}
+    for e in v["events"]:
+        ev.setdefault(e["key"], e["t"])
+    now = wallclock()
+    parts = []
+    if "sunset" in ev and ev["sunset"] > now:
+        parts.append(f"Sunset is at {_spoken_time(ev['sunset'])}.")
+    if v["dark"]:
+        a, b = v["dark"][0]
+        parts.append(("It's astronomically dark until " if a <= now < b else
+                      "Astronomical darkness runs from " + _spoken_time(a) + " to ") +
+                     (_spoken_time(b) + "." if a <= now < b else _spoken_time(b) + "."))
+    elif v["sun_min_alt"] > -18:
+        parts.append("It doesn't get astronomically dark tonight.")
+    lit = round(v["moon_illum"] * 100)
+    moon = f"The Moon is {lit} percent lit"
+    rs = [e for e in v["events"] if e["key"] in ("moonrise", "moonset") and e["t"] > now]
+    if rs:
+        moon += ", " + " and ".join(("rises at " if e["key"] == "moonrise" else "sets at ") + _spoken_time(e["t"]) for e in rs[:2])
+    parts.append(moon + ".")
+    ml = [iv for iv in v["dark_moonless"] if iv[1] > now]
+    if ml:
+        a, b = ml[0]
+        parts.append(("Dark with no Moon until " + _spoken_time(b) + ".") if a <= now else
+                     f"Dark with no Moon from {_spoken_time(a)} to {_spoken_time(b)}.")
+    elif v["dark"]:
+        parts.append("The Moon is up for all of the dark hours.")
+    if "sunrise" in ev:
+        parts.append(f"Sunrise is at {_spoken_time(ev['sunrise'])}.")
+    return " ".join(parts)
+
 def say_sky():
     t, q = view_tsl(), view_sqm()
     if t.get("available") and t.get("saturated"):
@@ -630,7 +711,8 @@ def say_time():
 
 def say(what, metric=False):
     parts = {"sky": say_sky, "weather": lambda: say_weather(metric), "dew": lambda: say_dew(metric),
-             "humidity": lambda: say_dew(metric), "gps": lambda: say_gps(metric), "time": say_time}
+             "humidity": lambda: say_dew(metric), "gps": lambda: say_gps(metric), "time": say_time,
+             "tonight": say_tonight}
     if what in parts:
         return parts[what]()
     return " ".join(f() for f in (say_sky, lambda: say_weather(metric), lambda: say_gps(metric)))
@@ -896,6 +978,13 @@ def act_ntp(body):
 
 def act_browser_time(body):
     CLOCK.browser_sample(body["t"])
+    tz, off = str(body.get("tz") or "")[:64], body.get("offset_min")
+    if (tz and tz != settings.get("tz")) or (off is not None and off != settings.get("tz_offset_min")):
+        if tz and re.fullmatch(r"[A-Za-z0-9_+\-/]+", tz):
+            settings["tz"] = tz
+        if isinstance(off, (int, float)) and -900 <= off <= 900:
+            settings["tz_offset_min"] = int(off)
+        save_settings()                                 # for spoken times (Siri)
     return {"source": CLOCK.source}
 
 NOLOCK = {"/api/time/browser": act_browser_time, "/api/location/zip": act_zip, "/api/location/manual": act_manual,
@@ -967,6 +1056,12 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/trends":
             n = int(parse_qs(u.query).get("nights", ["30"])[0])
             return self._json(view_trends(max(0, n)))
+        if p == "/api/tonight":
+            try:
+                return self._json(view_tonight())
+            except Exception as e:                       # never break the page over an ephemeris error
+                traceback.print_exc()
+                return self._json({"ok": False, "error": f"couldn't work out tonight's times ({e})"})
         if p == "/api/night":
             try:
                 return self._json(view_night(parse_qs(u.query).get("date", [""])[0]))

@@ -98,7 +98,20 @@
   .legend i.tw { background: var(--dim); opacity: .22; } .legend i.mo { background: var(--chart2); opacity: .16; }
   .lt form { margin-top: 10px; } .lt label { color: var(--dim); font-size: 13px; display: flex; gap: 6px; align-items: center; }
   .lt details { margin-top: 8px; font-size: 13px; color: var(--dim); } .lt summary { cursor: pointer; }
-  .lt .hint { color: var(--dim); font-size: 12px; margin: 10px 0 0; }
+  .lt .hint, .tn .hint { color: var(--dim); font-size: 12px; margin: 10px 0 0; }
+  .tnnext { font-size: 22px; font-weight: 650; line-height: 1.2; margin: 4px 0 12px; font-variant-numeric: tabular-nums; }
+  .tnbar { position: relative; height: 26px; border-radius: 6px; overflow: hidden; background: var(--line); }
+  .tnbar span { position: absolute; top: 0; height: 18px; }
+  .tnbar .moon { top: 19px; height: 7px; background: color-mix(in srgb, var(--chart2) 70%, transparent); border-radius: 2px; }
+  .tnbar .now { top: 0; height: 26px; width: 2px; margin-left: -1px; background: var(--text); }
+  .tnbar .day { background: #a9c4e6; } .tnbar .civil { background: #6f8bb5; } .tnbar .nautical { background: #43567c; }
+  .tnbar .astronomical { background: #262f49; } .tnbar .dark { background: #070910; }
+  body.night .tnbar .day { background: #a3221b; } body.night .tnbar .civil { background: #6e1510; }
+  body.night .tnbar .nautical { background: #470d09; } body.night .tnbar .astronomical { background: #260604; }
+  body.night .tnbar .dark { background: #000; } body.night .tnbar .moon { background: #ff3b30; }
+  .tnaxis { position: relative; height: 16px; font-size: 11px; color: var(--dim); }
+  .tnaxis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  .tn .kv dd.past, .tn .kv dt.past { opacity: .5; }
   #lt-msg { min-height: 1.2em; font-size: 13px; margin-top: 6px; }
   #lt-msg.err { color: var(--bad); } #lt-msg.ok { color: var(--good); }
   .tablewrap.scroll { max-height: 330px; overflow-y: auto; margin-top: 14px; }
@@ -243,6 +256,15 @@
         a web server's clock, then this computer's clock; the board clock is used as is while it
         agrees to within 2 s.</p>
       <div id="lt-msg"></div>
+    </div>
+    <div class="card tn">
+      <h2>Tonight <span id="tnTag" class="tag">–</span></h2>
+      <div id="tnNext" class="tnnext">–</div>
+      <div class="tnbar" id="tnBar" aria-hidden="true"></div>
+      <div class="tnaxis" id="tnAxis" aria-hidden="true"></div>
+      <dl class="kv" id="tnKv"></dl>
+      <p class="hint" id="tnHint">Twilight ends when the Sun is 6° (civil), 12° (nautical) and 18°
+        (astronomical) below the horizon.</p>
     </div>
   </section>
 
@@ -1376,8 +1398,65 @@ setInterval(loadHistory, 30000);
 setInterval(loadLogs, 60000);
 setInterval(loadTrends, 300000);
 // this computer's clock, as the last-resort time reference when the board has neither GPS nor network time
-const sendClock = () => api("/api/time/browser", { t: Date.now() }).catch(() => {});
+const sendClock = () => {
+  let tz = ""; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) {}
+  api("/api/time/browser", { t: Date.now(), tz, offset_min: -new Date().getTimezoneOffset() }).catch(() => {});
+};
 sendClock(); setInterval(sendClock, 60000);
+
+// ---------------------------------------------------------------- tonight
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const TN_LABEL = { sunset: "Sunset", civil_dusk: "Civil twilight ends", nautical_dusk: "Nautical twilight ends",
+  astro_dusk: "Astronomical darkness begins", astro_dawn: "Astronomical darkness ends", nautical_dawn: "Nautical twilight begins",
+  civil_dawn: "Civil twilight begins", sunrise: "Sunrise", moonrise: "Moonrise", moonset: "Moonset" };
+const TN_TAG = { day: "daylight", civil: "civil twilight", nautical: "nautical twilight", astronomical: "astronomical twilight", dark: "dark" };
+let tnData = null;
+function inFor(s) {
+  const m = Math.max(0, Math.round(s / 60)), h = Math.floor(m / 60);
+  return h ? `${h} h ${pad2(m % 60)} min` : `${m} min`;
+}
+const span = iv => `${fmtClock(iv[0])}–${fmtClock(iv[1])}, ${((iv[1] - iv[0]) / 3600).toFixed(1)} h`;
+function drawTonight() {
+  const d = tnData, kv = $("tnKv");
+  if (!d) return;
+  if (d.ok === false) {
+    $("tnNext").textContent = "–"; $("tnTag").textContent = "no location"; $("tnTag").className = "tag warn";
+    kv.innerHTML = `<dt>Times</dt><dd>${esc(d.error || "unavailable")}</dd>`; $("tnBar").innerHTML = $("tnAxis").innerHTML = ""; return;
+  }
+  const now = Date.now() / 1000, n = d.now || {};
+  const ph = (d.phases.find(p => p[0] <= now && now < p[1]) || [0, 0, n.phase])[2];
+  $("tnTag").textContent = TN_TAG[ph] + (ph !== "day" && n.moon_up ? " · Moon up" : "");
+  $("tnTag").className = "tag " + (ph === "dark" && !n.moon_up ? "good" : "");
+  const next = d.events.find(e => e.t > now);
+  const darkNow = d.dark.find(iv => iv[0] <= now && now < iv[1]);
+  $("tnNext").textContent = darkNow ? `Dark until ${fmtClock(darkNow[1])} (${inFor(darkNow[1] - now)})`
+    : next ? `${TN_LABEL[next.key]} in ${inFor(next.t - now)}` : "No more events this night";
+  const X = t => ((t - d.start) / (d.end - d.start) * 100).toFixed(2) + "%";
+  const W = (a, b) => ((b - a) / (d.end - d.start) * 100).toFixed(2) + "%";
+  $("tnBar").innerHTML = d.phases.map(p => `<span class="${p[2]}" style="left:${X(p[0])};width:${W(p[0], p[1])}"></span>`).join("") +
+    d.moon_up.map(m => `<span class="moon" style="left:${X(m[0])};width:${W(m[0], m[1])}"></span>`).join("") +
+    (now >= d.start && now <= d.end ? `<span class="now" style="left:${X(now)}"></span>` : "");
+  const ticks = [], t0 = new Date(d.start * 1000); t0.setMinutes(0, 0, 0);
+  for (let t = t0.getTime() / 1000 + 3600; t <= d.end - 1800; t += 3600)
+    if (new Date(t * 1000).getHours() % 6 === 0 && t >= d.start + 1800) ticks.push(t);
+  $("tnAxis").innerHTML = ticks.map(t => `<span style="left:${X(t)}">${fmtClock(t)}</span>`).join("");
+  const row = (k, v, past) => `<dt class="${past ? "past" : ""}">${k}</dt><dd class="${past ? "past" : ""}">${v}</dd>`;
+  let html = d.events.map(e => row(TN_LABEL[e.key], fmtClock(e.t), e.t < now)).join("");
+  if (!d.events.some(e => e.key === "sunset" || e.key === "sunrise"))
+    html += row("Sun", d.sun_min_alt > -0.8 ? "above the horizon all night" : "below the horizon all day");
+  html += row("Astronomical darkness", d.dark.length ? d.dark.map(span).join("<br>") : "none tonight");
+  html += row("Dark with the Moon down", d.dark_moonless.length ? d.dark_moonless.map(span).join("<br>") : "none tonight");
+  html += row("Moon", `${Math.round(d.moon_illum * 100)}% lit, ${d.moon_waxing ? "waxing" : "waning"}`);
+  kv.innerHTML = html;
+  $("tnHint").textContent = `Night of ${d.night}, local noon to noon, at the ${d.site_source === "gps" ? "GPS position" :
+    d.site_source === "zip" ? "ZIP code location" : d.site_source === "manual" ? "entered location" : "last GPS position"}. ` +
+    "Twilight ends when the Sun is 6° (civil), 12° (nautical) and 18° (astronomical) below the horizon. The bar runs noon to noon: lighter is a brighter sky, the stripe under it is the Moon above the horizon, the line is now.";
+}
+async function loadTonight() {
+  try { tnData = await api("/api/tonight"); } catch (e) { tnData = { ok: false, error: e.message }; }
+  drawTonight();
+}
+loadTonight(); setInterval(loadTonight, 300000); setInterval(drawTonight, 30000);
 </script>
 </body>
 </html>
