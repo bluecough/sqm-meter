@@ -73,6 +73,7 @@ GAIN_NAME = ["low (1x)", "medium (25x)", "high (428x)", "max (9876x)"]
 INT_MS = 600.0
 LUX_DF = 408.0                       # TSL2591 lux coefficient (Adafruit/ams)
 STALE_S = 60
+SQM_STALE_S = 150                    # a dark-sky reading takes up to ~56 s
 
 LOG_FIELDS = ["utc", "readings", "mpsas", "mpsas_uncal", "err", "raw_norm", "counts", "samples",
               "gain_idx", "temp_c", "rh", "dewpoint_c", "zero_point", "offset", "dark_norm",
@@ -497,7 +498,7 @@ def view_sqm():
         return {"available": False}
     age = wallclock() - sqm["t"]
     m = to_mpsas(sqm["raw_norm"])
-    return {"available": True, "stale": age > STALE_S, "age_s": round(age, 1),
+    return {"available": True, "stale": age > SQM_STALE_S, "age_s": round(age, 1),
             "utc": utc(sqm["t"]), "mpsas": r(m, 2), "mpsas_uncal": r(uncal_mpsas(sqm["raw_norm"]), 2),
             "err": r(1.0857 / math.sqrt(sqm["counts"]), 3) if sqm["counts"] > 0 else None,
             "bortle": bortle(m) if m is not None else None,
@@ -736,7 +737,7 @@ def act_offset(body):
     return cal_summary()
 
 GAIN_NAME = {0: "low", 1: "medium", 2: "high", 3: "maximum"}
-DARK_ENOUGH_N, DARK_ENOUGH_SEM = 10, 10.0    # enough: >= 10 readings and the mean known to +-10 %
+DARK_ENOUGH_N, DARK_ENOUGH_SEM = 5, 10.0     # enough: >= 5 readings (~1 min each) and the mean known to +-10 %
 
 def dark_stats(minutes):
     """What the last few minutes look like for a dark frame (lock held)."""
@@ -1029,7 +1030,7 @@ def alpaca_values():
             out["humidity"] = (round(rh, 1), env["t"])
             if rh > 0:
                 out["dewpoint"] = (round(dew_point(t, rh), 2), env["t"])
-        if sqm and wallclock() - sqm["t"] < STALE_S:
+        if sqm and wallclock() - sqm["t"] < SQM_STALE_S:
             m = to_mpsas(sqm["raw_norm"])
             if m is not None:
                 out["skyquality"] = (round(m, 2), sqm["t"])

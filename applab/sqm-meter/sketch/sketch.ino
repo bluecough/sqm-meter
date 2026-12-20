@@ -20,7 +20,7 @@ uint8_t envAddr = 0;
 
 // --- SQM accumulation (mpsas + calibration are computed in main.py) ---
 const uint32_t TARGET_COUNTS = 1000;   // ~0.03 mag shot noise
-const uint8_t  MAX_SAMPLES   = 32;     // 32 x 0.6 s ~ 19 s max per reading
+const uint8_t  MAX_SAMPLES   = 90;     // 90 x 0.62 s ~ 56 s max per reading (one per log minute on dark nights)
 
 const uint8_t GAIN_BITS[] = {0x00, 0x10, 0x20, 0x30};       // LOW MED HIGH MAX
 const float   GAIN_MULT[] = {1.0, 25.0, 428.0, 9876.0};
