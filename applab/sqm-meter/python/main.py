@@ -363,6 +363,8 @@ def flush_minute():
         if new:
             w.writeheader()
         w.writerow(row)
+        f.flush()
+        os.fsync(f.fileno())              # on disk now, so pulling the power loses nothing
     acc["m"] = None
 
 checked_headers = set()
@@ -372,8 +374,8 @@ def upgrade_header(path):
     if path in checked_headers or not os.path.exists(path):
         return
     checked_headers.add(path)
-    with open(path, newline="") as f:
-        rd = csv.DictReader(f)
+    with open(path, newline="", errors="replace") as f:
+        rd = csv.DictReader(log_lines(f))
         if rd.fieldnames == LOG_FIELDS:
             return
         rows = list(rd)
@@ -414,15 +416,24 @@ def _num(v):
     except ValueError:
         return None
 
+def log_lines(f):
+    """Lines of a log file with NUL bytes dropped: a power cut can leave a run of zeros where
+    the last write was, and the next row is appended straight after them."""
+    for line in f:
+        yield line.replace("\0", "") if "\0" in line else line
+
 def seed_history():
     """After a restart, refill the history chart (SQM and temperature) from the logs."""
     since = wallclock() - HIST_S
     sq, en = {}, {}
     for name in sorted(n for n in os.listdir(LOG_DIR) if NIGHT_RE.match(n))[-4:]:
         try:
-            with open(os.path.join(LOG_DIR, name), newline="") as f:
-                for row in csv.DictReader(f):
-                    t = _ts(row["utc"]) + 30
+            with open(os.path.join(LOG_DIR, name), newline="", errors="replace") as f:
+                for row in csv.DictReader(log_lines(f)):
+                    try:
+                        t = _ts(row["utc"]) + 30
+                    except (KeyError, ValueError, AttributeError):
+                        continue                  # one damaged row, not the whole night
                     if t < since:
                         continue
                     rn, tc, rh = _num(row.get("raw_norm")), _num(row.get("temp_c")), _num(row.get("rh"))
@@ -430,7 +441,7 @@ def seed_history():
                         sq[t] = rn
                     if tc is not None and rh is not None:
                         en[t] = (tc, rh)
-        except (OSError, ValueError, KeyError):
+        except (OSError, csv.Error):
             continue
     merge_history(sq, en)
     # data from before the nightly logs existed: the old one-row-per-reading sqm_log.csv

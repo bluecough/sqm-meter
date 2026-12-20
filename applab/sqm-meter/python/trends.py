@@ -166,8 +166,9 @@ def read_rows(path, to_mpsas):
     """Rows of one nightly file; mpsas recomputed from raw_norm with today's calibration so
     nights logged before a calibration change stay comparable."""
     out = []
-    with open(path, newline="") as f:
-        for row in csv.DictReader(f):
+    with open(path, newline="", errors="replace") as f:
+        # drop NUL bytes: a power cut can leave zeros before the next appended row
+        for row in csv.DictReader(line.replace("\0", "") for line in f):
             try:
                 t = datetime.fromisoformat(row["utc"].replace("Z", "+00:00")).timestamp() + 30
             except (KeyError, ValueError, AttributeError):
