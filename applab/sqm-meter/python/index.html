@@ -380,13 +380,20 @@
       <form id="fDark">
         <p><b>3. Dark level.</b> Cap the tube completely so no light gets in, then press Measure
           dark and leave it capped until the countdown ends. This is subtracted from every reading.
-          Do it before adding reference sessions.</p>
+          Do it before adding reference sessions. The sensor's dark signal grows with temperature,
+          so each dark is saved with the air temperature: measure on a cold night and a warm one
+          (a few degrees apart is enough to start) and the meter fits a curve and uses the dark
+          that matches each reading's temperature.</p>
         <label>Average over last (minutes)<input name="minutes" type="number" value="5" min="3" max="60" required></label>
-        <div class="row"><button>Measure dark</button><button type="button" id="darkClear">Clear dark</button></div>
+        <div class="row"><button>Measure dark</button><button type="button" id="darkClear">Clear all darks</button></div>
       </form>
     </div>
     <div id="msg"></div>
     <div class="tablewrap"><table>
+      <thead><tr><th>Dark measured (UTC)</th><th>Temp <span class="tu">°F</span></th><th>Dark level</th><th>Readings</th><th></th></tr></thead>
+      <tbody id="darks"><tr><td colspan="5" style="color:var(--dim)">No dark levels yet.</td></tr></tbody>
+    </table></div>
+    <div class="tablewrap" style="margin-top:12px"><table>
       <thead><tr><th>Session (UTC)</th><th>Reference</th><th>Measured</th><th>σ</th><th>n</th><th>Temp <span class="tu">°F</span></th><th>Offset</th><th></th></tr></thead>
       <tbody id="sessions"><tr><td colspan="8" style="color:var(--dim)">No sessions yet.</td></tr></tbody>
     </table></div>
@@ -483,11 +490,34 @@ async function api(path, body) {
 function age(s) { return s == null ? "–" : s < 90 ? `${s.toFixed(0)} s` : `${(s / 60).toFixed(1)} min`; }
 function msg(text, ok) { const m = $("msg"); m.textContent = text; m.className = ok ? "ok" : "err"; }
 
+let lastCal = null;
 function renderCal(c) {
+  lastCal = c;
   $("cOffset").textContent = (c.offset >= 0 ? "+" : "") + c.offset.toFixed(3);
   $("cMode").textContent = c.mode === "manual" ? "manual" : `average of ${c.sessions.length} session(s)`;
   $("cSpread").textContent = c.session_spread == null ? "–" : `±${c.session_spread.toFixed(3)}`;
-  $("cDark").textContent = c.dark_norm ? `${c.dark_norm.toPrecision(3)} (${c.dark_utc.replace("T", " ").slice(0, 16)})` : "none";
+  const dk = c.dark || { kind: c.dark_norm ? "single" : "none", darks: [], dark_now: c.dark_norm };
+  $("cDark").textContent = dk.kind === "none" ? "none"
+    : dk.kind === "single" ? `${dk.dark_now.toExponential(2)}, the same at every temperature` +
+        (dk.darks.length > 1 ? ` (average of ${dk.darks.length}; measure one at least 3° apart to fit a curve)` : "")
+    : `${dk.dark_now.toExponential(2)} at ${dk.now_temp_c == null ? "–" : toT(dk.now_temp_c).toFixed(1) + " " + TU()}` +
+      ` · fitted from ${dk.n} darks, ${toT(dk.range_c[0]).toFixed(0)} to ${toT(dk.range_c[1]).toFixed(0)} ${TU()}` +
+      (dk.doubling_c ? `, doubles every ${dT(dk.doubling_c).toFixed(1)} ${TU()}` : ", flat") +
+      (dk.extrapolated ? " · outside the measured range: a dark at this temperature would help" : "");
+  const dtb = $("darks");
+  dtb.innerHTML = dk.darks.length ? "" : '<tr><td colspan="5" style="color:var(--dim)">No dark levels yet.</td></tr>';
+  for (const d of [...dk.darks].reverse()) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${d.utc ? esc(d.utc.replace("T", " ").slice(0, 16)) : "–"}</td>
+      <td>${d.temp_c == null ? "not recorded" : toT(d.temp_c).toFixed(1)}</td><td>${Number(d.dark_norm).toExponential(2)}</td>
+      <td>${d.n ?? "–"}${d.sem_pct != null ? ` (±${d.sem_pct}%)` : ""}</td>
+      <td><button class="danger" data-dark="${esc(d.id)}">Delete</button></td>`;
+    dtb.appendChild(tr);
+  }
+  dtb.querySelectorAll("button[data-dark]").forEach(b => b.onclick = async () => {
+    try { renderCal((await api("/api/calibration/dark/delete", { id: b.dataset.dark })).result); msg("Dark level deleted.", true); refresh(); }
+    catch (e) { msg(e.message); }
+  });
   $("calTag").textContent = c.calibrated ? "calibrated" : "uncalibrated";
   $("calTag").className = "tag " + (c.calibrated ? "good" : "warn");
   const tb = $("sessions");
@@ -854,7 +884,8 @@ let darkRun = null;
 async function storeDark(minutes) {
   const st = await api(`/api/calibration/dark/status?minutes=${minutes}`).catch(() => null);
   renderCal((await api("/api/calibration/dark", { minutes })).result);
-  let t = "Dark level stored";
+  const latest = lastCal && lastCal.dark && lastCal.dark.darks.length ? lastCal.dark.darks[lastCal.dark.darks.length - 1] : null;
+  let t = "Dark level stored" + (latest && latest.temp_c != null ? ` at ${toT(latest.temp_c).toFixed(1)} ${TU()}` : "");
   if (st) t += ` from ${st.max_gain_readings} readings` + (st.sem_pct != null ? ` (±${st.sem_pct}%)` : "") +
     (st.enough ? "" : `. That's fewer than the ${st.need} that give a steady value; measuring for longer would be better`);
   msg(t + ". You can uncap the tube.", true); refresh(); loadHistory();
@@ -905,7 +936,7 @@ $("fDark").onsubmit = async ev => {
   darkRun.timer = setInterval(tick, 5000); tick();
 };
 $("darkClear").onclick = async () => {
-  try { renderCal((await api("/api/calibration/dark/clear", {})).result); msg("Dark level cleared.", true); refresh(); }
+  try { renderCal((await api("/api/calibration/dark/clear", {})).result); msg("All dark levels cleared.", true); refresh(); }
   catch (e) { msg(e.message); }
 };
 $("reset").onclick = async () => {

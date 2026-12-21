@@ -526,3 +526,23 @@ sensor, so a calibration made without it (or with a different glass) doesn't car
 1. Cap the tube, wait 5 min, then **Measure dark** on the web page.
 2. On a clear moonless night, beside a reference SQM at zenith, enter its reading under
    **Add calibration session**. Repeat on a few nights; sessions are averaged.
+
+### Temperature-matched dark levels
+
+The TSL2591's dark signal grows with temperature, so one dark level measured in winter is too
+small in summer (and the other way round), which matters most at dark sites. Each **Measure dark**
+is saved with the air temperature from the Modulino. With one dark, or several within 3 °C of each
+other, the same dark is used at every temperature, as before. Once you have two or more that are
+at least 3 °C apart, the meter fits a curve through them (dark = e^(a + b·T), the usual way a
+photodiode's dark signal behaves) and subtracts the dark that matches each minute's temperature.
+That applies to live readings, the logs, History, Trends and the Night view, so earlier nights are
+recalculated with the curve too.
+
+- Measure a dark on a cold night and again on a warm one, and add more over the year. A new dark
+  within 1 °C of an older one replaces it; up to 12 are kept.
+- Beyond the measured range the curve is held 8 °C past the warmest or coldest dark, rather than
+  guessed further. The Calibration card says when the current temperature is outside the range.
+- Each dark is listed with its temperature on the Calibration card, where you can delete one.
+  **Clear all darks** removes them all.
+- The curve can't make the dark fall as it gets warmer, and it can't double faster than every 3.5 °C,
+  so one noisy dark can't throw it off badly.

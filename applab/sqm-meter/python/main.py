@@ -241,15 +241,18 @@ def apply_retention():
 
 # ---------------------------------------------------------------- calibration
 DEFAULT_CAL = {"zero_point": 12.6, "mode": "sessions", "manual_offset": 0.0,
-               "sessions": [], "dark_norm": 0.0, "dark_utc": None}
+               "sessions": [], "dark_norm": 0.0, "dark_utc": None, "darks": []}
 
 def load_cal():
     try:
         with open(CAL_FILE) as f:
-            c = json.load(f)
-        return {**DEFAULT_CAL, **c}
+            c = {**DEFAULT_CAL, **json.load(f)}
     except (OSError, ValueError):
         return json.loads(json.dumps(DEFAULT_CAL))
+    if not c["darks"] and c.get("dark_norm"):          # a single dark from before temperature matching
+        c["darks"] = [{"id": "legacy", "utc": c.get("dark_utc"), "temp_c": None,
+                       "dark_norm": c["dark_norm"], "n": None, "sem_pct": None}]
+    return c
 
 def save_cal():
     tmp = CAL_FILE + ".tmp"
@@ -265,6 +268,57 @@ def current_offset():
     s = cal["sessions"]
     return statistics.fmean(x["offset"] for x in s) if s else 0.0
 
+# ---------------------------------------------------------------- temperature-matched dark level
+# The TSL2591's dark signal grows roughly exponentially with temperature. Each Measure dark is
+# stored with the air temperature; with two or more spanning a few degrees, the dark used for a
+# reading is fitted from them as dark(T) = exp(a + b*T), so a winter dark isn't applied in summer.
+DARK_MIN_SPAN_C = 3.0        # fit only when the darks cover at least this range
+DARK_EXTRAP_C = 8.0          # beyond the measured range, hold the fit this far out
+DARK_MAX_KEEP = 12
+DARK_REPLACE_C = 1.0         # a new dark this close in temperature to an old one replaces it
+
+def dark_model():
+    """('none'|'single'|'fit', params) from the stored darks."""
+    ds = [d for d in cal.get("darks", []) if d.get("dark_norm", 0) > 0]
+    if not ds:
+        return "none", {"mean": 0.0}
+    with_t = [d for d in ds if d.get("temp_c") is not None]
+    mean = math.exp(statistics.fmean(math.log(d["dark_norm"]) for d in ds))
+    if len(with_t) >= 2:
+        ts = [d["temp_c"] for d in with_t]
+        if max(ts) - min(ts) >= DARK_MIN_SPAN_C:
+            ys = [math.log(d["dark_norm"]) for d in with_t]
+            tm, ym = statistics.fmean(ts), statistics.fmean(ys)
+            b = sum((t - tm) * (y - ym) for t, y in zip(ts, ys)) / sum((t - tm) ** 2 for t in ts)
+            b = min(max(b, 0.0), 0.2)              # dark never falls with heat; at most doubles every 3.5 C
+            a = ym - b * tm
+            return "fit", {"a": a, "b": b, "t_min": min(ts), "t_max": max(ts), "n": len(with_t), "mean": mean}
+    return "single", {"mean": mean}
+
+def env_temp():
+    return env["temp_c"] if env.get("ok") and wallclock() - env.get("t", 0) < STALE_S * 3 else None
+
+def dark_at(temp_c=None, model=None):
+    kind, p = model or dark_model()
+    if kind != "fit":
+        return p["mean"]
+    t = env_temp() if temp_c is None else temp_c
+    if t is None:
+        t = (p["t_min"] + p["t_max"]) / 2
+    t = min(max(t, p["t_min"] - DARK_EXTRAP_C), p["t_max"] + DARK_EXTRAP_C)
+    return math.exp(p["a"] + p["b"] * t)
+
+def dark_summary():
+    kind, p = dark_model()
+    t = env_temp()
+    out = {"kind": kind, "darks": cal.get("darks", []), "now_temp_c": r(t, 1),
+           "dark_now": float(f"{dark_at(t):.4g}") if kind != "none" else 0.0}
+    if kind == "fit":
+        out.update(doubling_c=r(math.log(2) / p["b"], 1) if p["b"] > math.log(2) / 100 else None,
+                   range_c=[r(p["t_min"], 1), r(p["t_max"], 1)], n=p["n"],
+                   extrapolated=t is not None and not (p["t_min"] <= t <= p["t_max"]))
+    return out
+
 def cal_summary():
     s = cal["sessions"]
     spread = statistics.stdev(x["offset"] for x in s) if len(s) > 1 else None
@@ -272,19 +326,19 @@ def cal_summary():
             "mode": cal["mode"], "manual_offset": cal["manual_offset"],
             "session_spread": round(spread, 3) if spread is not None else None,
             "sessions": s, "dark_norm": cal["dark_norm"], "dark_utc": cal["dark_utc"],
-            "calibrated": cal["mode"] == "manual" or bool(s)}
+            "dark": dark_summary(), "calibrated": cal["mode"] == "manual" or bool(s)}
 
 
 # ---------------------------------------------------------------- photometry
 def raw_norm(counts, samples, gain_idx):
     return counts / (GAIN_MULT[gain_idx] * (INT_MS / 200.0) * samples)
 
-def uncal_mpsas(rn):
-    n = rn - cal["dark_norm"]
+def uncal_mpsas(rn, temp_c=None):
+    n = rn - dark_at(temp_c)
     return cal["zero_point"] - 2.5 * math.log10(n) if n > 0 else None
 
-def to_mpsas(rn):
-    u = uncal_mpsas(rn)
+def to_mpsas(rn, temp_c=None):
+    u = uncal_mpsas(rn, temp_c)
     return u + current_offset() if u is not None else None
 
 # Bortle class boundaries in mag/arcsec² (class k is between the k-0.5 and k+0.5 edges).
@@ -351,11 +405,13 @@ def flush_minute():
         return
     t0 = acc["m"] * 60
     row = {"utc": utc(t0), "readings": acc["n"], "zero_point": cal["zero_point"],
-           "offset": r(current_offset(), 3), "dark_norm": cal["dark_norm"]}
+           "offset": r(current_offset(), 3)}
+    tc_min = acc["tc"] / acc["ne"] if acc.get("ne") else None
+    row["dark_norm"] = float(f"{dark_at(tc_min):.6g}")
     if acc["n"]:          # in bright daylight the sensor saturates and only the environment is logged
         rn = acc["rn"] / acc["n"]
         chart_hist.append((t0 + 30, rn))
-        row.update(mpsas=r(to_mpsas(rn), 3), mpsas_uncal=r(uncal_mpsas(rn), 3),
+        row.update(mpsas=r(to_mpsas(rn, tc_min), 3), mpsas_uncal=r(uncal_mpsas(rn, tc_min), 3),
                    err=r(1.0857 / math.sqrt(acc["counts"]), 4) if acc["counts"] > 0 else None,
                    raw_norm=f"{rn:.6g}", counts=acc["counts"], samples=acc["samples"],
                    gain_idx=acc["gain"])
@@ -788,7 +844,8 @@ def view_history(hours):
     rows = list(chart_hist)
     if acc.get("m") is not None and acc["n"]:
         rows.append((acc["m"] * 60 + 30, acc["rn"] / acc["n"]))   # the minute in progress
-    pts = [{"t": round(t), "mpsas": r(to_mpsas(rn), 3)} for t, rn in rows if t >= since]
+    temps = {round(t / 60): tc for t, tc, _ in env_hist}
+    pts = [{"t": round(t), "mpsas": r(to_mpsas(rn, temps.get(round(t / 60))), 3)} for t, rn in rows if t >= since]
     erows = list(env_hist)
     if acc.get("m") is not None and acc["ne"]:
         erows.append((acc["m"] * 60 + 30, acc["tc"] / acc["ne"], acc["rh"] / acc["ne"]))
@@ -798,7 +855,7 @@ def view_history(hours):
 
 # ---------------------------------------------------------------- trends (from the nightly files)
 TREND_CACHE = os.path.join(LOG_DIR, ".trends_cache.json")
-TREND_VERSION = 2                    # bump when the summary gains fields, so old cache entries are redone
+TREND_VERSION = 3                    # bump when the summary gains fields, so old cache entries are redone
 trend_lock = threading.Lock()        # file reading happens outside the main lock
 try:
     with open(TREND_CACHE) as f:
@@ -808,12 +865,16 @@ except (OSError, ValueError):
 
 def trend_inputs():
     with lock:
-        c = (cal["zero_point"], round(current_offset(), 4), cal["dark_norm"])
+        model = dark_model()
+        mp = model[1]
+        c = (cal["zero_point"], round(current_offset(), 4), model[0],
+             round(mp.get("a", 0), 6), round(mp.get("b", 0), 6), float(f"{mp['mean']:.6g}"),
+             mp.get("t_min"), mp.get("t_max"))
         s = current_site()
         site = (s[0], s[1]) if s else (None, None)
-    zp, off, dark = c
-    def conv(rn):
-        v = rn - dark
+    zp, off = c[0], c[1]
+    def conv(rn, temp_c=None):
+        v = rn - dark_at(temp_c, model)
         return zp - 2.5 * math.log10(v) + off if v > 0 else None
     return c, conv, site
 
@@ -853,7 +914,7 @@ def view_trends(nights):
             except OSError:
                 pass
     out.sort(key=lambda x: x["night"])
-    return {"nights": out, "calibration": {"zero_point": c[0], "offset": c[1], "dark_norm": c[2]},
+    return {"nights": out, "calibration": {"zero_point": c[0], "offset": c[1], "dark_model": c[2]},
             "dark_sun_alt": trends.DARK_SUN_ALT, "ephemeris": trends.backend()}
 
 def view_night(date):
@@ -946,13 +1007,36 @@ def act_dark(body):
         raise ValueError(f"still too bright for a dark level: it read {cal['zero_point'] - 2.5 * math.log10(dark):.1f} "
                          "mag/arcsec² and a capped sensor reads darker than 22, so light is getting in. "
                          "Cap the tube completely (foil over the end works) and measure again")
-    cal["dark_norm"] = round(dark, 9)
-    cal["dark_utc"] = utc()
+    since = wallclock() - minutes * 60
+    temps = [tc for t, tc, _ in env_hist if t >= since]
+    if acc.get("ne"):
+        temps.append(acc["tc"] / acc["ne"])
+    temp = statistics.fmean(temps) if temps else env_temp()
+    entry = {"id": uuid.uuid4().hex[:8], "utc": utc(), "temp_c": r(temp, 2), "dark_norm": round(dark, 9),
+             "n": len(rows), "sem_pct": st.get("sem_pct")}
+    darks = [d for d in cal.get("darks", []) if d.get("id") != "legacy" or temp is None]
+    if temp is not None:                       # a fresh dark at about the same temperature replaces the old one
+        darks = [d for d in darks if d.get("temp_c") is None or abs(d["temp_c"] - temp) > DARK_REPLACE_C]
+    darks.append(entry)
+    cal["darks"] = darks[-DARK_MAX_KEEP:]
+    cal["dark_norm"] = round(dark, 9)          # the latest, for older tools that read it
+    cal["dark_utc"] = entry["utc"]
     save_cal()
     return cal_summary()
 
 def act_dark_clear(_):
-    cal["dark_norm"], cal["dark_utc"] = 0.0, None
+    cal["dark_norm"], cal["dark_utc"], cal["darks"] = 0.0, None, []
+    save_cal()
+    return cal_summary()
+
+def act_dark_delete(body):
+    did = str(body["id"])
+    before = len(cal.get("darks", []))
+    cal["darks"] = [d for d in cal.get("darks", []) if d.get("id") != did]
+    if len(cal["darks"]) == before:
+        raise KeyError("no such dark level")
+    last = cal["darks"][-1] if cal["darks"] else None
+    cal["dark_norm"], cal["dark_utc"] = (last["dark_norm"], last["utc"]) if last else (0.0, None)
     save_cal()
     return cal_summary()
 
@@ -1064,6 +1148,7 @@ ACTIONS = {"/api/calibration/reference": act_reference,
            "/api/calibration/offset": act_offset,
            "/api/calibration/dark": act_dark,
            "/api/calibration/dark/clear": act_dark_clear,
+           "/api/calibration/dark/delete": act_dark_delete,
            "/api/calibration/session/delete": act_delete,
            "/api/calibration/reset": act_reset}
 

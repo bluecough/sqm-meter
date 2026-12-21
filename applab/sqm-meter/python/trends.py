@@ -176,7 +176,11 @@ def read_rows(path, to_mpsas):
             if t > late:
                 continue
             rn = _f(row.get("raw_norm"))
-            m = to_mpsas(rn) if rn is not None else _f(row.get("mpsas"))
+            tc = _f(row.get("temp_c"))
+            try:
+                m = to_mpsas(rn, tc) if rn is not None else _f(row.get("mpsas"))   # dark matched to that minute's temperature
+            except TypeError:
+                m = to_mpsas(rn) if rn is not None else _f(row.get("mpsas"))
             out[round(t)] = {"t": t, "mpsas": m, "logged_mpsas": _f(row.get("mpsas")),
                         "temp_c": _f(row.get("temp_c")), "rh": _f(row.get("rh")),
                         "lat": _f(row.get("gps_lat")), "lon": _f(row.get("gps_lon")),
