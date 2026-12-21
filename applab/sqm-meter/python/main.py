@@ -53,6 +53,7 @@ import urllib.request, urllib.error
 from arduino.app_utils import App, Bridge
 
 import alpaca
+import mcp_server as mcp
 import trends
 import timesrc
 from gps import GPS
@@ -1221,14 +1222,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(view_night(parse_qs(u.query).get("date", [""])[0]))
             except (ValueError, KeyError) as e:
                 return self._json({"ok": False, "error": str(e).strip("'\"")}, 404)
+        if p == "/mcp":
+            self.send_response(405)
+            self.send_header("Allow", "POST")
+            self.send_header("Content-Length", "0")
+            return self.end_headers()
         with lock:
             if p == "/api/current":
-                return self._json({"sqm": view_sqm(), "tsl2591": view_tsl(),
-                                   "environment": view_env(), "pressure": view_baro(), "gps": gps.view(),
-                                   "calibration": cal_summary(), "utc": utc(),
-                                   "time": CLOCK.status(), "location": site_view(),
-                                   "temp_unit": settings.get("temp_unit", "F"),
-                                   "services": {"alpaca_port": ALPACA_PORT, "nmea_tcp_port": NMEA_PORT}})
+                return self._json(view_current())
             if p == "/api/gps":
                 return self._json(gps.view())
             if p == "/api/sqm":
@@ -1269,6 +1270,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         p = urlparse(self.path).path.rstrip("/")
+        if p == "/mcp":
+            return self._mcp()
         fn = ACTIONS.get(p) or NOLOCK.get(p)
         if not fn:
             return self._send(404, "text/plain", "not found\n")
@@ -1282,8 +1285,130 @@ class Handler(BaseHTTPRequestHandler):
         except (KeyError, ValueError, TypeError) as e:
             self._json({"ok": False, "error": str(e).strip("'\"")}, 400)
 
+    def _mcp(self):
+        # a web page on another site mustn't drive the endpoint through your browser (DNS rebinding)
+        origin = self.headers.get("Origin")
+        if origin and urlparse(origin).netloc not in (self.headers.get("Host", ""),):
+            return self._send(403, "text/plain", "forbidden origin\n")
+        n = int(self.headers.get("Content-Length") or 0)
+        code, body = MCP.handle(self.rfile.read(n) if n else b"")
+        if body is None:
+            self.send_response(code)
+            self.send_header("Content-Length", "0")
+            try:
+                self.end_headers()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
+        self._send(code, "application/json", body)
+
     def log_message(self, *args):
         pass
+
+
+def view_current():
+    """Everything the web page's top cards show (lock held)."""
+    return {"sqm": view_sqm(), "tsl2591": view_tsl(),
+            "environment": view_env(), "pressure": view_baro(), "gps": gps.view(),
+            "calibration": cal_summary(), "utc": utc(),
+            "time": CLOCK.status(), "location": site_view(),
+            "temp_unit": settings.get("temp_unit", "F"),
+            "services": {"alpaca_port": ALPACA_PORT, "nmea_tcp_port": NMEA_PORT}}
+
+
+# ---------------------------------------------------------------- MCP tools (read-only)
+def _thin(rows, max_n):
+    """Every k-th row so a reply stays small, always keeping the last."""
+    if len(rows) <= max_n:
+        return rows
+    k = -(-len(rows) // max_n)
+    out = rows[::k]
+    if out[-1] is not rows[-1]:
+        out.append(rows[-1])
+    return out
+
+def mcp_current(_):
+    with lock:
+        v = view_current()
+    c = v["calibration"]
+    v["calibration"] = {k: c[k] for k in ("calibrated", "offset", "mode", "session_spread")}
+    v["calibration"]["sessions"] = len(c["sessions"])
+    v["calibration"]["dark"] = {k: c["dark"].get(k) for k in ("kind", "dark_now", "now_temp_c", "doubling_c", "range_c")}
+    v["say"] = say("all", False)
+    return v
+
+def mcp_tonight(_):
+    v = view_tonight()
+    v.pop("phases", None)
+    return v
+
+def mcp_history(a):
+    hours = max(0.1, min(float(a.get("hours", 6)), 72))
+    with lock:
+        h = view_history(hours)
+    n = int(a.get("max_points", 240))
+    h["sqm"] = _thin(h["sqm"], n)
+    h["environment"] = _thin(h["environment"], n)
+    return h
+
+def mcp_nights(a):
+    n = int(a.get("limit", 14))
+    v = view_trends(max(1, min(n, 800)))
+    v["nights"] = v["nights"][-n:]
+    return v
+
+def mcp_night(a):
+    d = view_night(str(a.get("date", "")))
+    every = max(1, int(a.get("every_minutes", 5)))
+    if isinstance(d.get("rows"), list):
+        d["rows"] = d["rows"][::every]
+    return d
+
+def mcp_logs(_):
+    with lock:
+        files = list_logs()
+    return {"files": files[-60:], "count": len(files), "total_bytes": sum(f["bytes"] for f in files)}
+
+def mcp_calibration(_):
+    with lock:
+        return cal_summary()
+
+def mcp_say(a):
+    what = str(a.get("what", "all")).lower()
+    with lock:
+        return {"text": say(what, bool(a.get("metric", False)))}
+
+MCP = mcp.Server({
+    "get_current": ("Live readings: sky brightness (mag/arcsec², Bortle, uncertainty), the TSL2591 light "
+                    "sensor, temperature, humidity, dew point, pressure (if a BMP388 is fitted), GPS fix, "
+                    "clock status, location in use and a short calibration summary.",
+                    mcp.obj(), mcp_current),
+    "get_tonight": ("Tonight's sunset, civil/nautical/astronomical twilight, sunrise, moonrise/moonset, the "
+                    "astronomical-dark and Moon-down dark windows (Unix times) and the Moon's illumination.",
+                    mcp.obj(), mcp_tonight),
+    "get_history": ("Per-minute sky brightness and temperature for the last few hours (from memory, up to 72 h), "
+                    "thinned to at most max_points points per series.",
+                    mcp.obj({"hours": {"type": "number", "minimum": 0.1, "maximum": 72, "default": 6},
+                             "max_points": {"type": "integer", "minimum": 10, "maximum": 2000, "default": 240}}),
+                    mcp_history),
+    "list_nights": ("One summary per logged night, newest last: median sky brightness with the Moon down and "
+                    "over all dark time, the darkest value, dark hours, Moon illumination, temperature and GPS "
+                    "drift. Use it to compare nights or find the best ones.",
+                    mcp.obj({"limit": {"type": "integer", "minimum": 1, "maximum": 800, "default": 14}}),
+                    mcp_nights),
+    "get_night": ("Minute-by-minute detail for one night (date = the evening it starts, YYYY-MM-DD): sky "
+                  "brightness, temperature, humidity, Sun and Moon altitude and GPS, every every_minutes minutes.",
+                  mcp.obj({"date": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+                           "every_minutes": {"type": "integer", "minimum": 1, "maximum": 60, "default": 5}},
+                          ["date"]), mcp_night),
+    "list_logs": ("The nightly CSV log files on the board (most recent 60), with sizes.", mcp.obj(), mcp_logs),
+    "get_calibration": ("Full calibration state: reference sessions and their offsets, the applied offset, and "
+                        "the dark levels with their temperatures and fitted curve.", mcp.obj(), mcp_calibration),
+    "say": ("The same spoken sentence Siri reads: what = all, sky, weather, dew, gps, time or tonight.",
+            mcp.obj({"what": {"type": "string", "enum": ["all", "sky", "weather", "dew", "gps", "time", "tonight"],
+                              "default": "all"},
+                     "metric": {"type": "boolean", "default": False}}), mcp_say),
+})
 
 
 def alpaca_values():

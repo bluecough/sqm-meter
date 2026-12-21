@@ -419,6 +419,46 @@ humidity?" can't be changed, so for humidity with the dew point and the gap to t
 temperature, make a shortcut from the `what=dew` URL and call it something like "Dew check". It needs the phone on your home Wi-Fi (or a
 VPN to it).
 
+## MCP endpoint (for AI assistants)
+
+`http://<board-ip>:5001/mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server
+(Streamable HTTP), so an assistant such as Claude can read the meter directly. Its tools only read;
+none of them changes the meter, its calibration or its logs.
+
+| Tool | What it returns |
+|---|---|
+| `get_current` | live sky brightness, Bortle, light sensor, temperature, humidity, dew point, pressure, GPS, clock, location, calibration summary |
+| `get_tonight` | sunset, twilights, sunrise, moonrise/set, dark and Moon-down windows, Moon illumination |
+| `get_history` | per-minute sky brightness and temperature for the last 0.1–72 h |
+| `list_nights` | one summary per logged night (medians, darkest value, dark hours, Moon, GPS drift) |
+| `get_night` | minute-by-minute detail for one night (`date` = YYYY-MM-DD) |
+| `list_logs` | the nightly CSV files on the board |
+| `get_calibration` | reference sessions, offset, dark levels and their temperature curve |
+| `say` | the same sentence Siri speaks (`what` = all, sky, weather, dew, gps, time, tonight) |
+
+**Claude Desktop** (Settings → Developer → Edit Config), in `claude_desktop_config.json`
+(needs Node.js; `mcp-remote` bridges the board's HTTP endpoint to the app):
+
+```json
+{
+  "mcpServers": {
+    "sqm-meter": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "http://<board-ip>:5001/mcp", "--allow-http"]
+    }
+  }
+}
+```
+
+Restart Claude Desktop, then ask things like "how dark is it now?" or "which were my three darkest
+nights this month?".
+
+**Claude Code:** `claude mcp add --transport http sqm-meter http://<board-ip>:5001/mcp`
+
+Like the web page, it has no password, so keep it on your own network; don't forward the port to
+the internet (claude.ai's web connectors need a public HTTPS address, so they can't reach it
+anyway). Requests from a web page on another site are refused.
+
 ## Tonight card
 
 The **Tonight** card on the web page lists the night's sunset, the ends of civil, nautical and
