@@ -78,7 +78,7 @@ SQM_STALE_S = 150                    # a dark-sky reading takes up to ~56 s
 
 LOG_FIELDS = ["utc", "readings", "mpsas", "mpsas_uncal", "err", "raw_norm", "counts", "samples",
               "gain_idx", "temp_c", "rh", "dewpoint_c", "zero_point", "offset", "dark_norm",
-              "gps_lat", "gps_lon", "gps_alt_m", "gps_sats", "gps_hdop"]
+              "gps_lat", "gps_lon", "gps_alt_m", "gps_sats", "gps_hdop", "pressure_hpa"]
 
 lock = threading.Lock()
 gps = GPS()
@@ -89,11 +89,13 @@ def wallclock():
     return CLOCK.now() if CLOCK else time.time()
 tsl = {}                             # latest frame
 env = {}                             # latest environment
+baro = {}                            # latest BMP388 reading (optional sensor)
 sqm = {}                             # latest completed SQM reading
 sqm_hist = deque(maxlen=20000)       # raw readings (t, raw_norm, counts, samples, gain), for calibration
 chart_hist = deque(maxlen=72 * 60 + 60)   # one point per minute (t, mean raw_norm), for the chart
 env_hist = deque(maxlen=72 * 60 + 60)     # one point per minute (t, temp_c, rh), for the chart
 acc = {"m": None}                    # readings of the minute being averaged
+baro_hist = deque(maxlen=4 * 60)     # one point per minute (t, station hPa), for the 3 h tendency
 
 
 # ---------------------------------------------------------------- settings + log files
@@ -333,9 +335,18 @@ def on_env_update(temp_c, rh, ok):
             roll_minute(now)
             acc["tc"] += temp_c; acc["rh"] += rh; acc["ne"] += 1
 
+def on_baro_update(pressure_pa, temp_c, ok):
+    now = wallclock()
+    with lock:
+        baro.update(hpa=pressure_pa / 100.0, temp_c=temp_c, ok=bool(ok), t=now)
+        if ok:
+            roll_minute(now)
+            acc["pp"] = acc.get("pp", 0.0) + pressure_pa / 100.0
+            acc["np"] = acc.get("np", 0) + 1
+
 def flush_minute():
     """Write the averaged minute (lock held): one CSV row and one chart point."""
-    if acc.get("m") is None or (acc["n"] == 0 and acc["ne"] == 0):
+    if acc.get("m") is None or (acc["n"] == 0 and acc["ne"] == 0 and not acc.get("np")):
         acc["m"] = None
         return
     t0 = acc["m"] * 60
@@ -353,7 +364,18 @@ def flush_minute():
         env_hist.append((t0 + 30, tc, rh))
         td = dew_point(tc, rh) if rh > 0 else None
         row.update(temp_c=r(tc, 2), rh=r(rh, 1), dewpoint_c=r(td, 2))
+    if acc.get("np"):
+        p = acc["pp"] / acc["np"]
+        baro_hist.append((t0 + 30, p))
+        row.update(pressure_hpa=r(p, 2))
     g = gps.view()
+    if g.get("fix") and g.get("altitude_m") is not None:
+        a0 = settings.get("altitude_m")                   # slow average for sea-level pressure
+        a1 = g["altitude_m"] if a0 is None else a0 + (g["altitude_m"] - a0) / 60.0
+        settings["altitude_m"] = round(a1, 2)
+        if a0 is None or abs(a1 - settings.get("_alt_saved", a1)) > 1.0:
+            settings["_alt_saved"] = settings["altitude_m"]
+            save_settings()
     if g.get("fix"):
         row.update(gps_lat=g["latitude"], gps_lon=g["longitude"], gps_alt_m=g["altitude_m"],
                    gps_sats=g["satellites_used"], gps_hdop=g["hdop"])
@@ -400,7 +422,7 @@ def roll_minute(now):
     minute = int(now // 60)
     if acc.get("m") != minute:
         flush_minute()
-        acc.update(m=minute, rn=0.0, n=0, counts=0, samples=0, gain=0, tc=0.0, rh=0.0, ne=0)
+        acc.update(m=minute, rn=0.0, n=0, counts=0, samples=0, gain=0, tc=0.0, rh=0.0, ne=0, pp=0.0, np=0)
 
 def on_sqm_update(counts, samples, gain_idx):
     if samples <= 0:
@@ -434,7 +456,7 @@ def log_lines(f):
 def seed_history():
     """After a restart, refill the history chart (SQM and temperature) from the logs."""
     since, late = wallclock() - HIST_S, wallclock() + 120
-    sq, en = {}, {}
+    sq, en, bp = {}, {}, {}
     for name in sorted(n for n in os.listdir(LOG_DIR) if NIGHT_RE.match(n))[-4:]:
         try:
             with open(os.path.join(LOG_DIR, name), newline="", errors="replace") as f:
@@ -446,6 +468,9 @@ def seed_history():
                     if t < since or t > late:          # a future stamp was misdated
                         continue
                     rn, tc, rh = _num(row.get("raw_norm")), _num(row.get("temp_c")), _num(row.get("rh"))
+                    ph = _num(row.get("pressure_hpa"))
+                    if ph is not None and t > wallclock() - 4 * 3600:
+                        bp[t] = ph
                     if rn is not None:
                         sq[t] = rn
                     if tc is not None and rh is not None:
@@ -453,6 +478,10 @@ def seed_history():
         except (OSError, csv.Error):
             continue
     merge_history(sq, en)
+    with lock:
+        for t, p in baro_hist:
+            bp[t] = p
+        baro_hist.clear(); baro_hist.extend(sorted(bp.items()))
     # data from before the nightly logs existed: the old one-row-per-reading sqm_log.csv
     threading.Thread(target=seed_legacy, args=(since,), daemon=True).start()
 
@@ -543,6 +572,34 @@ def view_tsl():
             "lux": r(lux(tsl["full"], tsl["ir"], g), 5) if tsl["ok"] and not tsl["saturated"] else None,
             "gain_idx": g, "gain": GAIN_NAME[g], "integration_ms": INT_MS,
             "saturated": tsl["saturated"]}
+
+def sea_level_hpa(p, t_c, alt):
+    """Station pressure reduced to sea level (hypsometric formula, using the air temperature)."""
+    if p is None or alt is None:
+        return None
+    t = 15.0 if t_c is None else t_c
+    return p * (1 - 0.0065 * alt / (t + 0.0065 * alt + 273.15)) ** -5.257
+
+def view_baro():
+    if not baro:
+        return {"available": False}
+    age = wallclock() - baro["t"]
+    ok = baro["ok"] and age < STALE_S * 2
+    p = baro["hpa"] if ok else None
+    t_air = env.get("temp_c") if env.get("ok") else None
+    alt = settings.get("altitude_m")
+    slp = sea_level_hpa(p, t_air, alt)
+    tend, word = None, None
+    pts = [(t, v) for t, v in baro_hist if t >= wallclock() - 3.25 * 3600]
+    if p is not None and pts and wallclock() - pts[0][0] >= 2.5 * 3600:
+        old = [v for t, v in pts if t <= pts[0][0] + 900]
+        tend = p - sum(old) / len(old)
+        word = "rising" if tend >= 1.0 else "falling" if tend <= -1.0 else "steady"
+    return {"available": True, "ok": ok, "stale": age > STALE_S * 2, "age_s": round(age, 1),
+            "station_hpa": r(p, 2), "station_inhg": r(p * 0.0295300, 3) if p is not None else None,
+            "sea_level_hpa": r(slp, 1), "sea_level_inhg": r(slp * 0.0295300, 2) if slp is not None else None,
+            "altitude_m": r(alt, 1), "tendency_3h_hpa": r(tend, 1), "tendency": word,
+            "sensor_temp_c": r(baro.get("temp_c"), 1) if ok else None}
 
 def view_env():
     if not env:
@@ -665,6 +722,15 @@ def say_weather(metric=False):
         if e["dew_risk"]:
             m = e["dew_margin_c"] if metric else e["dew_margin_c"] * 9 / 5
             out += f" Dew is likely: the temperature is only {m:.1f} degrees above the dew point."
+    b = view_baro()
+    if b.get("ok") and b.get("station_hpa") is not None:
+        if b.get("sea_level_hpa") is not None:
+            pv = f"{b['sea_level_hpa']:.0f} hectopascals" if metric else f"{b['sea_level_inhg']:.2f} inches"
+            out += f" The barometer reads {pv}"
+        else:
+            pv = f"{b['station_hpa']:.0f} hectopascals" if metric else f"{b['station_inhg']:.2f} inches"
+            out += f" The station pressure is {pv}"
+        out += f" and {b['tendency']}." if b.get("tendency") else "."
     return out
 
 def say_dew(metric=False):
@@ -1073,7 +1139,7 @@ class Handler(BaseHTTPRequestHandler):
         with lock:
             if p == "/api/current":
                 return self._json({"sqm": view_sqm(), "tsl2591": view_tsl(),
-                                   "environment": view_env(), "gps": gps.view(),
+                                   "environment": view_env(), "pressure": view_baro(), "gps": gps.view(),
                                    "calibration": cal_summary(), "utc": utc(),
                                    "time": CLOCK.status(), "location": site_view(),
                                    "temp_unit": settings.get("temp_unit", "F"),
@@ -1151,6 +1217,8 @@ def alpaca_values():
                 out["skyquality"] = (round(m, 2), sqm["t"])
         if tsl and tsl.get("ok") and not tsl["saturated"] and wallclock() - tsl["t"] < 10:
             out["skybrightness"] = (round(lux(tsl["full"], tsl["ir"], tsl["gain_idx"]), 6), tsl["t"])
+        if baro.get("ok") and wallclock() - baro["t"] < STALE_S * 2:
+            out["pressure"] = (round(baro["hpa"], 2), baro["t"])     # station pressure, as ASCOM wants
         out["sqm_view"] = view_sqm()
     out["gps_view"] = {**gps.view(), "site": site_view()["in_use"], "time_source": CLOCK.source,
                        "time_correction_s": round(CLOCK.applied, 3)}
@@ -1166,6 +1234,7 @@ threading.Thread(target=housekeeping, daemon=True).start()
 Bridge.provide("nmea", gps.feed)
 Bridge.provide("tsl_frame", on_tsl_frame)
 Bridge.provide("env_update", on_env_update)
+Bridge.provide("baro_update", on_baro_update)
 Bridge.provide("sqm_update", on_sqm_update)
 server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()

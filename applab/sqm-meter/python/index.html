@@ -212,6 +212,9 @@
         <dt>Humidity</dt><dd id="rh">–</dd>
         <dt>Dew point</dt><dd id="dp">–</dd>
         <dt>Margin to dew</dt><dd id="margin">–</dd>
+        <dt class="baro" hidden title="Measured at the meter: what APCC and ASCOM want">Station pressure</dt><dd class="baro" id="pStation" hidden>–</dd>
+        <dt class="baro" hidden title="Reduced to sea level with the GPS altitude, like a weather report">Sea-level pressure</dt><dd class="baro" id="pSea" hidden>–</dd>
+        <dt class="baro" hidden title="Change over the last 3 hours">Pressure trend</dt><dd class="baro" id="pTrend" hidden>–</dd>
         <dt>Reading age</dt><dd id="envAge">–</dd>
       </dl>
     </div>
@@ -534,6 +537,13 @@ async function refresh() {
     $("envAge").textContent = e.available ? age(e.age_s) : "–";
     $("dewTag").textContent = !e.available ? "no data" : !e.ok ? "not detected" : e.dew_risk ? "dew risk" : "dry";
     $("dewTag").className = "tag " + (e.ok && !e.dew_risk ? "good" : "warn");
+    const b = d.pressure || {}, us = TU() === "°F";      // inches of mercury with °F, hPa with °C
+    for (const el of document.querySelectorAll(".baro")) el.hidden = !b.available;
+    const pr = (hpa, inhg, dec) => hpa == null ? "–" : us ? `${inhg.toFixed(dec)} inHg` : `${hpa.toFixed(1)} hPa`;
+    $("pStation").textContent = b.ok ? pr(b.station_hpa, b.station_inhg, 2) : "not detected";
+    $("pSea").textContent = b.sea_level_hpa == null ? (b.ok ? "needs a GPS altitude" : "–") : pr(b.sea_level_hpa, b.sea_level_inhg, 2);
+    $("pTrend").textContent = b.tendency == null ? (b.ok ? "after 3 hours of readings" : "–")
+      : `${b.tendency}, ${b.tendency_3h_hpa > 0 ? "+" : ""}${us ? (b.tendency_3h_hpa * 0.02953).toFixed(2) + " inHg" : b.tendency_3h_hpa.toFixed(1) + " hPa"} in 3 h`;
 
 
     const g = d.gps || {};

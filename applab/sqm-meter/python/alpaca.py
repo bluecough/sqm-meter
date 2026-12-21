@@ -9,6 +9,7 @@ creates a normal ASCOM driver for it, so N.I.N.A., SGP, Voyager, etc. see
   Temperature     deg C                          Modulino Thermo
   Humidity        %                              Modulino Thermo
   DewPoint        deg C                          Modulino Thermo
+  Pressure        hPa (station, not sea level)   BMP388, only when one is fitted
 
 ASCOM has no GPS device type, so GPS data is offered through Action():
   Action("GPS.Position", "")  -> JSON with lat/lon/alt/fix/sats/UTC
@@ -38,6 +39,10 @@ IMPLEMENTED = {
     "skybrightness": "TSL2591 visible-channel illuminance, lux",
     "skyquality": "TSL2591 sky quality, mag/arcsec^2, calibrated, ~20 deg field of view",
     "temperature": "Modulino Thermo air temperature",
+}
+# sensors that exist only when the hardware is fitted: NotImplemented until they report
+OPTIONAL = {
+    "pressure": "BMP388 station pressure at the meter, hPa (not reduced to sea level)",
 }
 
 
@@ -69,6 +74,8 @@ class Device:
     def _sensor(self, name):
         self._need_connected()
         vals = self.provider()
+        if name in OPTIONAL and name not in vals:
+            raise AlpacaError(NOT_IMPLEMENTED, f"{name} is not available: no sensor fitted")
         v, _ = vals.get(name, (None, None))
         if v is None:
             raise AlpacaError(INVALID_OPERATION, f"No {name} reading available yet")
@@ -87,7 +94,7 @@ class Device:
         if m == "connecting":
             return False
         if m == "description":
-            return "Sky quality meter (TSL2591), temperature/humidity (Modulino Thermo) and NEO-7M GPS on an Arduino UNO Q"
+            return "Sky quality meter (TSL2591), temperature/humidity (Modulino Thermo), optional pressure (BMP388) and NEO-7M GPS on an Arduino UNO Q"
         if m == "driverinfo":
             return "SQM Meter Alpaca device, Python on UNO Q Linux side"
         if m == "driverversion":
@@ -102,13 +109,13 @@ class Device:
             self._need_connected()
             vals = self.provider()
             out = []
-            for key, nm in (("dewpoint", "DewPoint"), ("humidity", "Humidity"),
+            for key, nm in (("dewpoint", "DewPoint"), ("humidity", "Humidity"), ("pressure", "Pressure"),
                             ("skybrightness", "SkyBrightness"), ("skyquality", "SkyQuality"),
                             ("temperature", "Temperature")):
                 v, _ = vals.get(key, (None, None))
                 if v is not None:
                     out.append({"Name": nm, "Value": v})
-            times = [vals[k][1] for k in IMPLEMENTED if k in vals and vals[k][1]]
+            times = [vals[k][1] for k in list(IMPLEMENTED) + list(OPTIONAL) if k in vals and vals[k][1]]
             if times:
                 out.append({"Name": "TimeSinceLastUpdate", "Value": round(now() - max(times), 2)})
             out.append({"Name": "TimeStamp", "Value": datetime.fromtimestamp(now(), timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3]})
@@ -116,7 +123,7 @@ class Device:
         if m == "averageperiod":
             self._need_connected()
             return 0.0
-        if m in IMPLEMENTED:
+        if m in IMPLEMENTED or m in OPTIONAL:
             return self._sensor(m)
         if m in OC_SENSORS:
             self._need_connected()
@@ -126,6 +133,8 @@ class Device:
             s = self._sensor_name(p)
             if s in IMPLEMENTED:
                 return IMPLEMENTED[s]
+            if s in OPTIONAL and s in self.provider():
+                return OPTIONAL[s]
             if s in OC_SENSORS:
                 raise AlpacaError(NOT_IMPLEMENTED, f"{s} is not implemented by this device")
             raise AlpacaError(INVALID_VALUE, f"Unknown sensor name '{s}'")
@@ -135,7 +144,7 @@ class Device:
             vals = self.provider()
             if s == "":
                 times = [vals[k][1] for k in IMPLEMENTED if k in vals and vals[k][1]]
-            elif s in IMPLEMENTED:
+            elif s in IMPLEMENTED or (s in OPTIONAL and s in vals):
                 times = [vals.get(s, (None, None))[1]] if vals.get(s, (None, None))[1] else []
             elif s in OC_SENSORS:
                 raise AlpacaError(NOT_IMPLEMENTED, f"{s} is not implemented by this device")

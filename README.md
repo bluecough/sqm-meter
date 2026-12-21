@@ -80,6 +80,7 @@ Measure your boards first and adjust: `USBC_YC`, `TSL_BW` / `TSL_BH` / `TSL_CHIP
 | Arduino UNO Q 4 GB (ABX00173) | runs the sketch and the Linux app | |
 | TSL2591 light sensor breakout | sky brightness, behind the 20° FOV tube | [Amazon](https://www.amazon.com/dp/B0C1C55P57) |
 | Arduino Modulino Thermo | temperature and humidity, in the vented pod | |
+| BMP388 pressure sensor, STEMMA QT (optional) | station and sea-level pressure, in the pod beside the Modulino | [Adafruit 3966](https://www.adafruit.com/product/3966) |
 | NEO-7M GPS module | position and time, on Serial1 (D0/D1) | [Amazon](https://www.amazon.com/dp/B0GYPF89XL) |
 | Helix GNSS antenna, SMA | sits on the lid over the bulkhead | [Amazon](https://www.amazon.com/dp/B0FPKPBW7G) |
 | Window: 20 mm × 1 mm IR-cut filter glass (650 nm, AR coated) | protects the sensor and blocks near-infrared, like the filter in a commercial SQM | [Amazon](https://www.amazon.com/dp/B07P1BYM6W) |
@@ -89,7 +90,7 @@ Also:
 - M3 self-tapping screws: 4× lid, button head, 10–14 mm (into the inside corner lugs), 4× UNO Q, 4× Modulino, 2× panel roof
 - Other window glass sizes: set `GLASS_D` / `GLASS_T` in `cad/sqm_case.py`
 - SMA female bulkhead → right-angle SMA male pigtail, RG316, 10–15 cm
-- Qwiic cable (Modulino), Dupont F-F jumpers (TSL2591, GPS)
+- Qwiic cable (Modulino), a second 50–100 mm Qwiic / STEMMA QT cable if you fit the BMP388, Dupont F-F jumpers (TSL2591, GPS)
 
 ## Assembly: TSL2591 and the twist-lock tube
 
@@ -185,9 +186,28 @@ lip thickness or lip height, then run `python cad/mount.py`.
 |---|---|---|
 | TSL2591 | VIN / GND / SDA / SCL | 3.3V / GND / SDA / SCL (next to AREF) |
 | Modulino Thermo | Qwiic | Qwiic connector |
+| BMP388 (optional) | STEMMA QT / Qwiic | the Modulino's second Qwiic socket (daisy chain) |
 | NEO-7M | VCC / GND / TXD / RXD / PPS | 3.3V / GND / D0 / D1 / D2 (optional) |
 
 Tape over the board LEDs inside the box (UNO Q, GPS) so they can't leak light into the sensor.
+
+### BMP388 pressure sensor (optional)
+
+Plug a short Qwiic / STEMMA QT cable from the Modulino Thermo's free Qwiic socket to either of
+the BMP388's sockets. Both sensors share the Qwiic bus (Modulino 0x44/0x45, BMP388 0x77 or 0x76),
+so no code or address changes are needed: the sketch finds the BMP388 at start-up and re-checks
+every minute if it's plugged in later.
+
+Mount it in the vented pod, so it reads outside air: stick it to the inside of the pod's back wall,
+centred and below the cable hole, with a square of double-sided foam tape on the back of the
+board (parts facing into the pod). That leaves about 4 mm to the back of the Modulino. No
+reprint is needed.
+
+With it fitted you get station pressure (as measured at the meter) and sea-level pressure
+(reduced with the GPS altitude, like a weather report) on the Environment card, a 3-hour
+rising/steady/falling trend, a `pressure_hpa` column in the logs, Pressure in the ASCOM Alpaca
+ObservingConditions device (station pressure, as ASCOM specifies), and the barometer in Siri's
+weather sentence. Without one, ASCOM reports Pressure as not implemented, as before.
 
 ## Install (Arduino App Lab)
 
@@ -211,7 +231,7 @@ sudo nmcli device wifi connect "SSID" password "PASSWORD"
 | Port | What |
 |---|---|
 | 5001 | Web UI; `/api/current`, `/api/sqm`, `/api/tsl2591`, `/api/environment`, `/api/gps`, `/api/history?hours=6`, `/csv` (tonight's log), `/api/logs`, `/logs/<file>`, `/api/trends`, `/api/night` |
-| 11111 | ASCOM Alpaca ObservingConditions: SkyQuality, SkyBrightness, Temperature, Humidity, DewPoint; `GPS.Position` and `SQM.Reading` actions |
+| 11111 | ASCOM Alpaca ObservingConditions: SkyQuality, SkyBrightness, Temperature, Humidity, DewPoint, Pressure (with a BMP388); `GPS.Position` and `SQM.Reading` actions |
 | 32227/udp | Alpaca discovery |
 | 10110 | Raw NMEA over TCP (map to a virtual COM port for N.I.N.A. etc.) |
 
@@ -384,7 +404,7 @@ quality, Bortle class):
 | URL | Example |
 |---|---|
 | `http://<board-ip>:5001/api/say?what=sky` | "The sky is 21.35 magnitudes per square arcsecond, about Bortle 3…" |
-| `…/api/say?what=weather` | "It's 38 degrees with 88 percent humidity. The dew point is 34 degrees…" |
+| `…/api/say?what=weather` | "It's 38 degrees with 88 percent humidity. The dew point is 34 degrees… The barometer reads 30.02 inches and falling." (barometer only with a BMP388) |
 | `…/api/say?what=dew` | "Humidity is 88 percent. The dew point is 34 degrees, 4 degrees below the air temperature of 38…" |
 | `…/api/say?what=gps` | "GPS has a 3D fix with 9 satellites, at 40.75 degrees north…" |
 | `…/api/say?what=time` | "The clock is correct, checked against GPS." |
