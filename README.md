@@ -394,7 +394,7 @@ or Apple TV) is needed for remote access, automations and notifications. Status:
 `systemctl status sqm-homekit`; to pair again from scratch:
 `sudo systemctl stop sqm-homekit && sudo rm /var/lib/sqm-homekit/accessory.state && sudo systemctl start sqm-homekit`.
 
-While the sky is too bright to measure, Sky Quality shows a fault instead of a number.
+In daylight Sky Quality switches itself to inactive instead of showing a number: Siri reads the value as lux, so a daytime 6 would come out as "very dark". Even at night Siri calls the number lux, so for sky quality ask the Shortcut below, which says what the number means.
 
 ### Siri Shortcuts (spoken SQM, GPS and weather)
 
@@ -403,7 +403,7 @@ quality, Bortle class):
 
 | URL | Example |
 |---|---|
-| `http://<board-ip>:5001/api/say?what=sky` | "The sky is 21.35 magnitudes per square arcsecond, about Bortle 3…" |
+| `http://<board-ip>:5001/api/say?what=sky` | "The sky is 21.35 magnitudes per square arcsecond, about Bortle 3…" It follows the conditions: by day "It's daytime… Sunset is at 4:30 PM", in twilight "It's nautical twilight, so the sky is still darkening…", with the Moon up "The Moon is up and 80 percent lit, which brightens the sky", and it warns when the sky is well brighter than your usual clear Moon-free nights (probably cloud), when readings are jumping around (passing cloud), and when dew or fog is likely on the window |
 | `…/api/say?what=weather` | "It's 38 degrees with 88 percent humidity. The dew point is 34 degrees… The barometer reads 30.02 inches and falling." (barometer only with a BMP388) |
 | `…/api/say?what=dew` | "Humidity is 88 percent. The dew point is 34 degrees, 4 degrees below the air temperature of 38…" |
 | `…/api/say?what=gps` | "GPS has a 3D fix with 9 satellites, at 40.75 degrees north…" |

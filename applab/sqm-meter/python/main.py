@@ -748,21 +748,80 @@ def say_tonight():
         parts.append(f"Sunrise is at {_spoken_time(ev['sunrise'])}.")
     return " ".join(parts)
 
+def sky_state():
+    """Where the Sun and Moon are now and tonight's events, or None without a location."""
+    try:
+        v = view_tonight()
+    except Exception:
+        return None
+    return None if v.get("ok") is False else v
+
+def clear_sky_reference():
+    """Typical clear, Moon-free sky here: the 75th percentile of recent nights' Moon-down medians
+    (cloudy nights read brighter, so the darker end is the clear ones). From the Trends cache only."""
+    vals = [h[1].get("sqm_moonless_median") for _, h in sorted(trend_cache.items())[-45:]
+            if isinstance(h, list) and len(h) == 2 and isinstance(h[1], dict)]
+    vals = sorted(v for v in vals if isinstance(v, (int, float)))
+    if len(vals) < 4:
+        return None
+    return vals[min(len(vals) - 1, int(round(0.75 * (len(vals) - 1))))]
+
 def say_sky():
-    t, q = view_tsl(), view_sqm()
-    if t.get("available") and t.get("saturated"):
-        return "It's too bright to measure the sky right now. The light sensor is saturated, so it's probably daytime."
+    t, q, now = view_tsl(), view_sqm(), wallclock()
+    st = sky_state()
+    ph = (st or {}).get("now", {}).get("phase")
+    ev = {e["key"]: e["t"] for e in (st or {}).get("events", []) if e["t"] > now}
+    dark = [iv for iv in (st or {}).get("dark", []) if iv[1] > now]
+    nxt_dark = f" Astronomical darkness starts at {_spoken_time(dark[0][0])}." if dark and dark[0][0] > now else ""
+    # daylight: the number means nothing for stars, so don't pretend it does
+    if (t.get("available") and t.get("saturated")) or ph == "day":
+        out = "It's daytime, so there's no sky reading to give yet."
+        if "sunset" in ev:
+            out += f" Sunset is at {_spoken_time(ev['sunset'])}."
+        return out + nxt_dark
     if not q.get("available") or q.get("stale"):
         return "The sky sensor has no recent reading."
     if q["mpsas"] is None:
         return "The sky is darker than the sensor's dark floor, so there's no reliable reading."
-    out = (f"The sky is {q['mpsas']:.2f} magnitudes per square arcsecond, about Bortle {q['bortle']}. "
+    m = q["mpsas"]
+    if ph in ("civil", "nautical", "astronomical"):
+        evening = bool(dark) and dark[0][0] > now
+        name = {"civil": "civil", "nautical": "nautical", "astronomical": "astronomical"}[ph]
+        out = (f"It's {name} twilight, so the sky is still {'darkening' if evening else 'getting lighter'}: "
+               f"it reads {m:.1f} magnitudes per square arcsecond right now.")
+        out += nxt_dark if evening else (f" Sunrise is at {_spoken_time(ev['sunrise'])}." if "sunrise" in ev else "")
+        return out
+    out = (f"The sky is {m:.2f} magnitudes per square arcsecond, about Bortle {q['bortle']}. "
            f"You should see stars down to about magnitude {q['nelm']:.1f}.")
-    old = [rn for t0, rn in chart_hist if wallclock() - 2100 < t0 < wallclock() - 1500]
-    if old:
-        d = q["mpsas"] - to_mpsas(statistics.median(old))
-        if abs(d) >= 0.1:
-            out += f" That's {abs(d):.1f} {'darker' if d > 0 else 'brighter'} than half an hour ago."
+    n = (st or {}).get("now", {})
+    lit = round(100 * (st or {}).get("moon_illum", 0))
+    if n.get("moon_up") and lit >= 5:
+        out += f" The Moon is up and {lit} percent lit, which brightens the sky."
+        if "moonset" in ev and dark and ev["moonset"] < dark[0][1]:
+            out += f" It sets at {_spoken_time(ev['moonset'])}."
+    else:
+        ref = clear_sky_reference()
+        if ref is not None and m < ref - 0.7:
+            out += (f" That's {ref - m:.1f} brighter than your usual clear, Moon-free sky of {ref:.1f}, "
+                    "so it's probably cloudy or hazy.")
+        if "moonrise" in ev and dark and ev["moonrise"] < dark[0][1] and lit >= 5:
+            out += f" The Moon rises at {_spoken_time(ev['moonrise'])}."
+    recent = [to_mpsas(rn) for t0, rn in chart_hist if now - 1800 < t0]
+    recent = [v for v in recent if v is not None]
+    if len(recent) >= 10 and statistics.pstdev(recent) > 0.15:
+        out += " Readings have been jumping around for the last half hour, which usually means passing cloud."
+    else:
+        old = [rn for t0, rn in chart_hist if now - 2100 < t0 < now - 1500]
+        if old:
+            d = m - to_mpsas(statistics.median(old))
+            if abs(d) >= 0.1:
+                out += f" That's {abs(d):.1f} {'darker' if d > 0 else 'brighter'} than half an hour ago."
+    e = view_env()
+    if e.get("ok") and not e.get("stale"):
+        if e.get("rh") is not None and e["rh"] >= 97:
+            out += " Humidity is near 100 percent, so there may be fog or dew on the window."
+        elif e.get("dew_risk"):
+            out += " Dew may be forming on the window, which would make the sky read brighter."
     if not q.get("calibrated"):
         out += " The meter isn't calibrated yet."
     return out
@@ -1313,6 +1372,7 @@ def view_current():
             "calibration": cal_summary(), "utc": utc(),
             "time": CLOCK.status(), "location": site_view(),
             "temp_unit": settings.get("temp_unit", "F"),
+            "sky": (sky_state() or {}).get("now"),
             "services": {"alpaca_port": ALPACA_PORT, "nmea_tcp_port": NMEA_PORT}}
 
 

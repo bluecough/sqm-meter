@@ -47,6 +47,9 @@ def current():
         return _cache["data"]
 
 
+INACTIVE = object()      # read() result: sensor fine, but its value would mislead (e.g. sky quality by day)
+
+
 class Sensor(Accessory):
     """One HomeKit service with a value and a fault flag; subclasses say where the value comes from."""
     category = CATEGORY_SENSOR
@@ -54,9 +57,10 @@ class Sensor(Accessory):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        svc = self.add_preload_service(self.SERVICE, chars=["StatusFault"])
+        svc = self.add_preload_service(self.SERVICE, chars=["StatusFault", "StatusActive"])
         self.value = svc.configure_char(self.CHAR)
         self.fault = svc.configure_char("StatusFault")
+        self.active = svc.configure_char("StatusActive")
         self.set_info_service(manufacturer="DIY", model="SQM meter (Arduino UNO Q)",
                               serial_number=self.display_name.replace(" ", "-").lower())
 
@@ -67,6 +71,11 @@ class Sensor(Accessory):
     def run(self):
         d = current()
         v = self.read(d) if d else None
+        if v is INACTIVE:                      # working, but nothing meaningful to report right now
+            self.fault.set_value(0)
+            self.active.set_value(False)
+            return
+        self.active.set_value(v is not None)
         self.fault.set_value(0 if v is not None else 1)
         if v is not None:
             self.value.set_value(v)
@@ -96,9 +105,11 @@ class DewPoint(Sensor):
 class SkyQuality(Sensor):
     SERVICE, CHAR = "LightSensor", "CurrentAmbientLightLevel"
     def read(self, d):
-        q = d.get("sqm") or {}
+        q, t = d.get("sqm") or {}, d.get("tsl2591") or {}
+        if (d.get("sky") or {}).get("phase") == "day" or t.get("saturated"):
+            return INACTIVE          # daylight: a mag/arcsec² number in a "lux" field only confuses Siri
         if not q.get("available") or q.get("stale") or q.get("mpsas") is None:
-            return None              # daytime / saturated / no reading: shown as a fault
+            return None              # no reading: shown as a fault
         return round(q["mpsas"], 2)
 
 
