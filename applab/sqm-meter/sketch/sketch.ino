@@ -123,7 +123,7 @@ void envDetect() {
 // Forced-mode reading with pressure oversampling x8, compensated with the datasheet's
 // floating-point formulas (BMP388 datasheet section 9.3), so no library is needed.
 uint8_t baroAddr = 0;
-double bp[11], bt[3];                    // par_p1..p11, par_t1..t3 (double: the terms span 30 orders of magnitude)
+double baroP[11], baroT[3];                    // par_p1..p11, par_t1..t3 (double: the terms span 30 orders of magnitude)
 
 bool baroReadRegs(uint8_t reg, uint8_t *d, uint8_t n) {
   ENV_BUS.beginTransmission(baroAddr);
@@ -149,20 +149,20 @@ bool baroDetect() {
     if (!baroReadRegs(0x31, c, 21)) continue;                         // calibration NVM
     #define U16(i) (uint16_t)(c[i] | (c[i + 1] << 8))
     #define S16(i) (int16_t)(c[i] | (c[i + 1] << 8))
-    bt[0] = U16(0) * 256.0;                     // T1 / 2^-8
-    bt[1] = U16(2) / 1073741824.0;              // T2 / 2^30
-    bt[2] = (int8_t)c[4] / 281474976710656.0;   // T3 / 2^48
-    bp[0] = (S16(5) - 16384) / 1048576.0;       // (P1 - 2^14) / 2^20
-    bp[1] = (S16(7) - 16384) / 536870912.0;     // (P2 - 2^14) / 2^29
-    bp[2] = (int8_t)c[9] / 4294967296.0;        // P3 / 2^32
-    bp[3] = (int8_t)c[10] / 137438953472.0;     // P4 / 2^37
-    bp[4] = U16(11) * 8.0;                      // P5 / 2^-3
-    bp[5] = U16(13) / 64.0;                     // P6 / 2^6
-    bp[6] = (int8_t)c[15] / 256.0;              // P7 / 2^8
-    bp[7] = (int8_t)c[16] / 32768.0;            // P8 / 2^15
-    bp[8] = S16(17) / 281474976710656.0;        // P9 / 2^48
-    bp[9] = (int8_t)c[19] / 281474976710656.0;  // P10 / 2^48
-    bp[10] = (int8_t)c[20] / 36893488147419103232.0;   // P11 / 2^65
+    baroT[0] = U16(0) * 256.0;                     // T1 / 2^-8
+    baroT[1] = U16(2) / 1073741824.0;              // T2 / 2^30
+    baroT[2] = (int8_t)c[4] / 281474976710656.0;   // T3 / 2^48
+    baroP[0] = (S16(5) - 16384) / 1048576.0;       // (P1 - 2^14) / 2^20
+    baroP[1] = (S16(7) - 16384) / 536870912.0;     // (P2 - 2^14) / 2^29
+    baroP[2] = (int8_t)c[9] / 4294967296.0;        // P3 / 2^32
+    baroP[3] = (int8_t)c[10] / 137438953472.0;     // P4 / 2^37
+    baroP[4] = U16(11) * 8.0;                      // P5 / 2^-3
+    baroP[5] = U16(13) / 64.0;                     // P6 / 2^6
+    baroP[6] = (int8_t)c[15] / 256.0;              // P7 / 2^8
+    baroP[7] = (int8_t)c[16] / 32768.0;            // P8 / 2^15
+    baroP[8] = S16(17) / 281474976710656.0;        // P9 / 2^48
+    baroP[9] = (int8_t)c[19] / 281474976710656.0;  // P10 / 2^48
+    baroP[10] = (int8_t)c[20] / 36893488147419103232.0;   // P11 / 2^65
     #undef U16
     #undef S16
     baroWrite(0x1C, 0x03);                        // OSR: pressure x8, temperature x1
@@ -185,13 +185,13 @@ bool baroRead(float &pa, float &tc) {
   if (!baroReadRegs(0x04, d, 6)) return false;
   double up = (uint32_t)d[0] | ((uint32_t)d[1] << 8) | ((uint32_t)d[2] << 16);
   double ut = (uint32_t)d[3] | ((uint32_t)d[4] << 8) | ((uint32_t)d[5] << 16);
-  double pd1 = ut - bt[0], pd2 = pd1 * bt[1];
-  double t = pd2 + pd1 * pd1 * bt[2];
+  double pd1 = ut - baroT[0], pd2 = pd1 * baroT[1];
+  double t = pd2 + pd1 * pd1 * baroT[2];
   double t2 = t * t, t3 = t2 * t;
-  double po1 = bp[4] + bp[5] * t + bp[6] * t2 + bp[7] * t3;
-  double po2 = up * (bp[0] + bp[1] * t + bp[2] * t2 + bp[3] * t3);
+  double po1 = baroP[4] + baroP[5] * t + baroP[6] * t2 + baroP[7] * t3;
+  double po2 = up * (baroP[0] + baroP[1] * t + baroP[2] * t2 + baroP[3] * t3);
   double up2 = up * up;
-  double po3 = up2 * (bp[8] + bp[9] * t) + up2 * up * bp[10];
+  double po3 = up2 * (baroP[8] + baroP[9] * t) + up2 * up * baroP[10];
   pa = po1 + po2 + po3; tc = t;
   return pa > 30000 && pa < 115000;              // plausible station pressure
 }
@@ -246,10 +246,10 @@ void publishEnv() {
   static uint8_t baroTries = 0;                     // look for a BMP388 now and then (hot-plug)
   if (!baroAddr && (baroTries++ % 6) == 0) baroDetect();
   if (baroAddr) {
-    float pa = 0, bt_c = 0;
-    bool bok = baroRead(pa, bt_c);
+    float pa = 0, baroC = 0;
+    bool bok = baroRead(pa, baroC);
     if (!bok) baroAddr = 0;
-    Bridge.notify("baro_update", pa, bt_c, bok);
+    Bridge.notify("baro_update", pa, baroC, bok);
   }
 }
 
