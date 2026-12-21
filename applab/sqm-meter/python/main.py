@@ -1012,8 +1012,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass        # the browser closed or reloaded the page before the reply was sent: harmless
 
     def _json(self, obj, code=200):
         self._send(code, "application/json", json.dumps(obj))
