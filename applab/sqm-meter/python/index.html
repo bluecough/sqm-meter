@@ -80,6 +80,8 @@
   th:first-child, td:first-child { text-align: left; }
   th { color: var(--dim); font-weight: 500; }
   .trends h3 { font-size: 13px; font-weight: 600; margin: 18px 0 6px; color: var(--text); }
+  .trends h3.fadeh { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .trends h3.fadeh select { font-size: 12px; padding: 2px 6px; }
   .trends p { margin: 0 0 8px; color: var(--dim); font-size: 13px; }
   .trends p.sum { color: var(--text); margin-top: 6px; }
   .trends select#tNight { font-size: 13px; }
@@ -331,9 +333,13 @@
       <span><i class="band mo"></i>Moon up</span>
     </div>
     <div class="pair">
-      <div><h3>Position during the night</h3>
+      <div><h3 class="fadeh">Position during the night
+          <select id="nFade" aria-label="How fast older fixes fade">
+            <option value="900">fade: 15 min</option><option value="3600" selected>fade: 1 h</option>
+            <option value="10800">fade: 3 h</option><option value="0">show all</option></select></h3>
         <div class="plot"><canvas id="nScatter" class="sq"></canvas><div class="tip"></div></div>
-        <div class="legend"><span>metres from the night's average; faint = early, solid = late; circle = 2DRMS</span></div></div>
+        <div class="legend"><span id="nFadeNote">metres from the night's average; one dot per minute, the newest ringed;
+          older fixes fade out (half as bright every hour); circle = 2DRMS of the whole night</span></div></div>
       <div><h3>Altitude and satellites</h3>
         <div class="plot"><canvas id="nAlt" class="sq"></canvas><div class="tip"></div></div>
         <div class="legend">
@@ -1033,6 +1039,20 @@ function drawPlot(cv) {
 }
 
 // east/north scatter in metres, equal scale
+function fadeHalf() { const v = Number($("nFade")?.value); return isFinite(v) ? v : 3600; }
+function fadeNote() {
+  const v = fadeHalf(), n = $("nFadeNote"); if (!n) return;
+  const w = v === 0 ? "every fix shown at the same strength" : v === 900 ? "older fixes fade out (half as bright every 15 minutes)"
+    : v === 3600 ? "older fixes fade out (half as bright every hour)" : "older fixes fade out (half as bright every 3 hours)";
+  n.textContent = `metres from the night's average; one dot per minute${v ? ", the newest ringed" : ""}; ${w}; circle = 2DRMS of the whole night`;
+}
+try { const f = localStorage.getItem("posFade"); if (f != null && $("nFade")) $("nFade").value = f; } catch (e) {}
+fadeNote();
+$("nFade")?.addEventListener("change", () => {
+  try { localStorage.setItem("posFade", $("nFade").value); } catch (e) {}
+  fadeNote(); const cv = $("nScatter"); if (cv._o) { cv._o.half = fadeHalf(); cv._hi = null; drawScatter(cv); }
+});
+setInterval(() => { const cv = $("nScatter"); if (cv._o && cv._o.live) drawScatter(cv); }, 60000);
 function scatter(cv, o) { cv._o = o; cv._draw = drawScatter; drawScatter(cv); hookHover(cv); }
 function drawScatter(cv) {
   const o = cv._o, [g, W, H] = canvasCtx(cv), dim = cssv("--dim"), line = cssv("--line");
@@ -1050,11 +1070,21 @@ function drawScatter(cv) {
     g.fillText(lbl, cx - side / 2 - 6 - g.measureText(lbl).width, y + 4);
   }
   g.fillText("N ↑   E →", cx + side / 2 - 58, T + 12);
-  const c = cssv("--chart"), t0 = o.items[0].t, t1 = o.items[o.items.length - 1].t || t0 + 1;
-  for (const it of o.items) {
+  // older fixes fade: half as bright every `half` seconds, gone below 3 % (0 = show all, full strength)
+  const c = cssv("--chart"), last = o.items[o.items.length - 1].t, half = o.half || 0;
+  const ref = o.live ? Math.max(last, Date.now() / 1000) : last;
+  const op = it => half ? 0.9 * Math.pow(0.5, Math.max(0, ref - it.t) / half) : 0.55;
+  cv._vis = o.items.map(it => op(it) >= 0.03);
+  o.items.forEach((it, i) => {
+    if (!cv._vis[i]) return;
     const [x, y] = P(it.e, it.n);
-    g.fillStyle = alpha(c, 0.15 + 0.75 * (it.t - t0) / ((t1 - t0) || 1));
+    g.fillStyle = alpha(c, op(it));
     g.beginPath(); g.arc(x, y, 2.2, 0, 7); g.fill();
+  });
+  if (half) {                                         // ring the newest fix
+    const it = o.items[o.items.length - 1], [x, y] = P(it.e, it.n);
+    g.fillStyle = c; g.beginPath(); g.arc(x, y, 3, 0, 7); g.fill();
+    g.strokeStyle = c; g.lineWidth = 1.2; g.beginPath(); g.arc(x, y, 6, 0, 7); g.stroke();
   }
   g.strokeStyle = cssv("--chart2"); g.lineWidth = 1.4;
   g.beginPath(); g.arc(cx, cy, o.drms2 * S, 0, 7); g.stroke();
@@ -1066,7 +1096,7 @@ function drawScatter(cv) {
   g.lineWidth = 1;
   cv._pick = (px, py) => {
     let bi = null, bd = 400;
-    o.items.forEach((it, i) => { const [x, y] = P(it.e, it.n), d = (x - px) ** 2 + (y - py) ** 2; if (d < bd) { bd = d; bi = i; } });
+    o.items.forEach((it, i) => { if (!cv._vis[i]) return; const [x, y] = P(it.e, it.n), d = (x - px) ** 2 + (y - py) ** 2; if (d < bd) { bd = d; bi = i; } });
     return bi;
   };
 }
@@ -1231,7 +1261,7 @@ function drawNight() {
     const ext = Math.max(2, drms2 * 1.1, ...its.map(i => Math.max(Math.abs(i.e), Math.abs(i.n)))) * 1.08;
     sc = { items: its, ext, drms2 };
   }
-  scatter($("nScatter"), { ...sc, tip: it => `<b>${fmtClock(it.t)}</b><br>East ${sgn(it.e, 2)} m<br>North ${sgn(it.n, 2)} m` +
+  scatter($("nScatter"), { ...sc, half: fadeHalf(), live: R.length && Date.now() / 1000 - R[R.length - 1].t < 600, tip: it => `<b>${fmtClock(it.t)}</b><br>East ${sgn(it.e, 2)} m<br>North ${sgn(it.n, 2)} m` +
     `<br>Altitude ${f1(it.r.alt, 1)} m<br>${f1(it.r.sats, 0)} sats, HDOP ${f1(it.r.hdop, 2)}` });
 
   const sats = F.map(r => r.sats).filter(v => v != null);
