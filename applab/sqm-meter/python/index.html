@@ -278,7 +278,8 @@
       <span class="row">
         <select id="hours"><option value="1">1 h</option><option value="6" selected>6 h</option>
           <option value="12">12 h</option><option value="24">24 h</option><option value="72">72 h</option>
-          <option value="d183">6 months</option><option value="d365">12 months</option><option value="d730">24 months</option></select>
+          <option value="d31">1 month</option><option value="d92">3 months</option><option value="d183">6 months</option>
+          <option value="d274">9 months</option><option value="d365">12 months</option><option value="d730">24 months</option></select>
       </span></h2>
     <div class="plot hist"><canvas id="chart"></canvas><div class="tip"></div></div>
     <div class="row" style="margin-top:6px;font-size:13px;color:var(--dim)">
@@ -803,6 +804,14 @@ function drawHistory() {
   if (long) drawLong(lastHist); else drawChart(lastHist);
 }
 function monthTicks(a, b, pw) {
+  if (b - a <= 45) {                             // about a month: a tick every few days, labelled "Dec 8"
+    const want = Math.max(2, Math.floor(pw / 64)), st = [1, 2, 3, 7].find(s => (b - a) / s <= want) || 7, out = [];
+    for (let x = Math.ceil(a); x <= b; x++) {
+      const d = new Date(x * DAY * 1000);
+      if ((d.getUTCDate() - 1) % st === 0 && d.getUTCDate() <= 29) out.push({ x, label: `${MON[d.getUTCMonth()]} ${d.getUTCDate()}` });
+    }
+    return out;
+  }
   const want = Math.max(2, Math.floor(pw / 56)), span = (b - a) / 30.44;
   const st = [1, 2, 3, 6, 12].find(s => span / s <= want) || 12, out = [];
   const d0 = new Date(a * DAY * 1000);
