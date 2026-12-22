@@ -64,6 +64,7 @@
   .kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin-top: 10px;
         font-variant-numeric: tabular-nums; }
   .kv dt { color: var(--dim); } .kv dd { margin: 0; text-align: right; }
+  .kv dd.kvnote { grid-column: 1 / -1; text-align: left; font-size: 12px; line-height: 1.35; color: var(--dim); margin: -1px 0 4px; }
   .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px;
          border: 1px solid var(--line); color: var(--dim); }
   .tag.warn { color: var(--warn); border-color: var(--warn); }
@@ -226,6 +227,9 @@
         <dt>Altitude</dt><dd id="alt">–</dd>
         <dt>Satellites used / seen</dt><dd id="sats">–</dd>
         <dt>HDOP</dt><dd id="hdop">–</dd>
+        <dd class="kvnote">Horizontal dilution of precision: how well the satellites are spread across the sky
+          for fixing your position. Lower is better: under 1 excellent, 1–2 good, 2–5 fair, over 5 poor.
+          Roughly, position error is HDOP × 2–3 m.</dd>
         <dt>GPS time (UTC)</dt><dd id="gpsutc">–</dd>
         <dt>NMEA clients</dt><dd id="nmeac">–</dd>
       </dl>
@@ -583,7 +587,7 @@ async function refresh() {
     $("latlon").textContent = g.latitude == null ? "–" : `${g.latitude.toFixed(5)}, ${g.longitude.toFixed(5)}`;
     $("alt").textContent = g.altitude_m == null ? "–" : `${g.altitude_m.toFixed(0)} m / ${(g.altitude_m * 3.28084).toFixed(0)} ft`;
     $("sats").textContent = g.available ? `${g.satellites_used ?? "–"} / ${g.satellites_in_view ?? "–"}` : "–";
-    $("hdop").textContent = g.hdop ?? "–";
+    $("hdop").textContent = g.hdop == null ? "–" : `${g.hdop} (${g.hdop < 1 ? "excellent" : g.hdop <= 2 ? "good" : g.hdop <= 5 ? "fair" : "poor"})`;
     $("gpsutc").textContent = g.gps_utc ? g.gps_utc.replace("T", " ").replace("+00:00", "") : "–";
     $("nmeac").textContent = g.available ? g.nmea_clients : "–";
     $("gpsTag").textContent = !g.available ? "no data" : g.fix ? `${g.fix_type} fix` : "searching";
