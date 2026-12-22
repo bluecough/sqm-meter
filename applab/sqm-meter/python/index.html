@@ -64,7 +64,7 @@
   .kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin-top: 10px;
         font-variant-numeric: tabular-nums; }
   .kv dt { color: var(--dim); } .kv dd { margin: 0; text-align: right; }
-  .kv dd.kvnote { grid-column: 1 / -1; text-align: left; font-size: 12px; line-height: 1.35; color: var(--dim); margin: -1px 0 4px; }
+  .cardnote { font-size: 12px; line-height: 1.4; color: var(--dim); margin: 10px 0 0; }
   .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px;
          border: 1px solid var(--line); color: var(--dim); }
   .tag.warn { color: var(--warn); border-color: var(--warn); }
@@ -227,12 +227,12 @@
         <dt>Altitude</dt><dd id="alt">–</dd>
         <dt>Satellites used / seen</dt><dd id="sats">–</dd>
         <dt>HDOP</dt><dd id="hdop">–</dd>
-        <dd class="kvnote">Horizontal dilution of precision: how well the satellites are spread across the sky
-          for fixing your position. Lower is better: under 1 excellent, 1–2 good, 2–5 fair, over 5 poor.
-          Roughly, position error is HDOP × 2–3 m.</dd>
         <dt>GPS time (UTC)</dt><dd id="gpsutc">–</dd>
         <dt>NMEA clients</dt><dd id="nmeac">–</dd>
       </dl>
+      <p class="cardnote">HDOP (horizontal dilution of precision) is how well the satellites are spread across
+        the sky for fixing your position. Lower is better: under 1 excellent, 1–2 good, 2–5 fair, over 5 poor.
+        Roughly, position error is HDOP × 2–3 m.</p>
     </div>
     <div class="card lt">
       <h2>Location and time <span id="locTag" class="tag">–</span></h2>
