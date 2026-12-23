@@ -505,7 +505,10 @@
     <div class="row" style="margin-top:12px"><button class="danger" id="reset">Reset calibration</button></div>
   </section>
   <section class="card logs">
-    <h2>Log files <span id="logTotal" class="tag">–</span></h2>
+    <h2>Log files
+      <span class="row"><span id="logTotal" class="tag">–</span>
+        <select id="logShow" aria-label="Log files per page"><option value="5" selected>5 per page</option>
+          <option value="50">50 per page</option><option value="0">All</option></select></span></h2>
     <p>One CSV per night, named for the evening it starts (a night runs from local noon to noon),
       with one averaged row per minute.</p>
     <div class="row">
@@ -519,6 +522,11 @@
         <th>File</th><th class="wide">Night</th><th class="wide">Rows</th><th>Size</th><th class="wide">Last written (UTC)</th><th></th></tr></thead>
       <tbody id="logs"><tr><td colspan="7" style="color:var(--dim)">Loading…</td></tr></tbody>
     </table></div>
+    <div class="row" id="logPager" hidden style="margin-top:8px;font-size:13px;color:var(--dim)">
+      <button id="logPrev" title="Newer files">‹ Newer</button>
+      <span id="logPageTxt"></span>
+      <button id="logNext" title="Older files">Older ›</button>
+    </div>
     <div class="row" style="margin-top:12px">
       <button class="danger" id="delSel" disabled>Delete selected</button>
       <span class="sp" style="flex:1"></span>
@@ -1777,6 +1785,7 @@ function updateSel() {
   $("delSel").textContent = n ? `Delete selected (${n})` : "Delete selected";
 }
 
+let logPage = 0;                            // 0 = newest files
 async function loadLogs() {
   try {
     const d = await api("/api/logs");
@@ -1784,9 +1793,15 @@ async function loadLogs() {
     if (document.activeElement !== $("retDays")) $("retDays").value = d.retention_days;
     if (!$("olderDate").value) $("olderDate").value = d.tonight;
     const keep = new Set(selected());
-    const tb = $("logs");
+    const tb = $("logs"), n = +$("logShow").value || d.files.length || 1;
+    const pages = Math.max(1, Math.ceil(d.files.length / n));
+    logPage = Math.min(Math.max(0, logPage), pages - 1);
+    const shown = d.files.slice(logPage * n, logPage * n + n);   // the list comes newest first
+    $("logPager").hidden = pages <= 1;
+    $("logPageTxt").textContent = `Page ${logPage + 1} of ${pages} · files ${logPage * n + 1}–${logPage * n + shown.length} of ${d.files.length}`;
+    $("logPrev").disabled = logPage === 0; $("logNext").disabled = logPage >= pages - 1;
     tb.innerHTML = d.files.length ? "" : '<tr><td colspan="7" style="color:var(--dim)">No log files yet.</td></tr>';
-    for (const f of d.files) {
+    for (const f of shown) {
       const tr = document.createElement("tr");
       const url = "/logs/" + encodeURIComponent(f.name);
       tr.innerHTML = `<td class="sel"><input type="checkbox" data-name="${f.name}"${keep.has(f.name) ? " checked" : ""}></td>
@@ -1800,10 +1815,14 @@ async function loadLogs() {
     tb.querySelectorAll("input[data-name]").forEach(c => c.onchange = updateSel);
     tb.querySelectorAll("button[data-del]").forEach(b => b.onclick = () =>
       arm(b, "Delete", "Click again", () => deleteNames([b.dataset.del])));
-    $("selAll").checked = d.files.length > 0 && keep.size === d.files.length;
+    $("selAll").checked = shown.length > 0 && shown.every(f => keep.has(f.name));
     updateSel();
   } catch (e) { lmsg(e.message); }
 }
+
+$("logShow").onchange = () => { logPage = 0; loadLogs(); };
+$("logPrev").onclick = () => { logPage--; loadLogs(); };
+$("logNext").onclick = () => { logPage++; loadLogs(); };
 
 async function deleteNames(names) {
   try {
