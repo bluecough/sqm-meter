@@ -522,6 +522,11 @@ The **Location and time** card on the web page sets the fallbacks used when the 
   blocked, and finally the clock of the computer that has the web page open. While the board
   clock agrees to within 2 s it is used as is; otherwise the measured offset is added to every
   timestamp (logs, history, Alpaca). Leave the NTP server blank to turn NTP off.
+- **Local and sidereal time:** the GPS card shows the local time in the ZIP code's time zone
+  (looked up once from the ZIP's coordinates through Open-Meteo, and kept with the location;
+  this browser's time zone until then or without a ZIP) and the local mean sidereal time at the
+  GPS longitude (or the ZIP / entered longitude without a fix), both ticking from the board's
+  GPS-checked clock.
 
 Same from the command line:
 

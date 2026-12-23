@@ -31,6 +31,19 @@ SNOW = {71, 73, 75, 77, 85, 86}
 FOG = {45, 48}
 
 
+def time_zone(lat, lon):
+    """IANA time zone name (e.g. "America/New_York") for a place, from Open-Meteo's time zone lookup."""
+    q = urllib.parse.urlencode({"latitude": round(lat, 2), "longitude": round(lon, 2), "timezone": "auto",
+                                "current": "weather_code", "forecast_days": 1})
+    req = urllib.request.Request(f"{URL}?{q}", headers={"User-Agent": "sqm-meter"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        d = json.load(r)
+    tz = d.get("timezone")
+    if not tz or tz in ("GMT", "UTC"):
+        raise ValueError("no time zone for that place")
+    return tz
+
+
 class Weather:
     def __init__(self, site, enabled, now=time.time):
         """site() -> (lat, lon, source) or None; enabled() -> bool; now() -> wall-clock seconds."""

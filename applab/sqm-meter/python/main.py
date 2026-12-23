@@ -149,6 +149,35 @@ def site_view():
             "last_gps": {"lat": settings.get("latitude"), "lon": settings.get("longitude")}
                         if settings.get("latitude") is not None else None}
 
+_tz_busy = threading.Lock()
+
+def zip_tz_worker():
+    """Find the time zone of the ZIP / entered location once (it stays with that location).
+    Retries every 10 minutes until it has an answer, e.g. after booting without internet."""
+    if not _tz_busy.acquire(blocking=False):
+        return
+    try:
+        while True:
+            m = settings.get("manual")
+            if not m or m.get("lat") is None or m.get("tz"):
+                return
+            try:
+                tz = weather.time_zone(m["lat"], m["lon"])
+            except Exception as e:
+                print(f"sqm-meter: time zone lookup for the ZIP location failed ({e}); retrying in 10 min", flush=True)
+                time.sleep(600)
+                continue
+            with lock:
+                if settings.get("manual") is m:          # unless the location changed meanwhile
+                    m["tz"] = tz
+                    save_settings()
+            return
+    finally:
+        _tz_busy.release()
+
+def zip_tz_lookup():
+    threading.Thread(target=zip_tz_worker, daemon=True).start()
+
 def zip_lookup(z):
     """US ZIP code -> place and centre coordinates (zippopotam.us, free, no key)."""
     z = str(z).strip()
@@ -1229,6 +1258,7 @@ def act_zip(body):
         settings["manual"] = m
         save_settings()
     WX.refresh()
+    zip_tz_lookup()
     return site_view()
 
 def act_manual(body):
@@ -1241,6 +1271,8 @@ def act_manual(body):
                               "place": str(body.get("place") or "")[:60] or None,
                               "lat": round(lat, 5), "lon": round(lon, 5)}
         save_settings()
+    WX.refresh()
+    zip_tz_lookup()
     return site_view()
 
 def act_location_clear(_):
@@ -1579,6 +1611,7 @@ def _ephem_then_warm():
 threading.Thread(target=_ephem_then_warm, daemon=True).start()
 threading.Thread(target=housekeeping, daemon=True).start()
 WX.start()
+zip_tz_lookup()                      # a ZIP saved before time zones were looked up
 Bridge.provide("nmea", gps.feed)
 Bridge.provide("tsl_frame", on_tsl_frame)
 Bridge.provide("env_update", on_env_update)

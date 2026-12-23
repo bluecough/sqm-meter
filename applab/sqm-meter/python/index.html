@@ -232,6 +232,8 @@
         <dt>Satellites used / seen</dt><dd id="sats">–</dd>
         <dt>HDOP</dt><dd id="hdop">–</dd>
         <dt>GPS time (UTC)</dt><dd id="gpsutc">–</dd>
+        <dt title="Mean sidereal time at this longitude: the right ascension on the meridian now">Local sidereal time</dt><dd id="lst">–</dd>
+        <dt id="ltLab">Local time</dt><dd id="ltime">–</dd>
         <dt>NMEA clients</dt><dd id="nmeac">–</dd>
       </dl>
       <p class="cardnote">HDOP (horizontal dilution of precision) is how well the satellites are spread across
@@ -552,6 +554,30 @@ function renderCal(c) {
   });
 }
 
+// sidereal and local time, ticking every second from the board's (GPS-checked) clock
+const clk = { off: 0, lon: null, lonSrc: null, tz: null, zip: null };
+function lstHours(t, lon) {                    // mean sidereal time (IAU 1982 GMST) + east longitude
+  const d = t / 86400 + 2440587.5 - 2451545.0, T = d / 36525;
+  const g = 280.46061837 + 360.98564736629 * d + 0.000387933 * T * T - T * T * T / 38710000;
+  return ((((g + lon) % 360) + 360) % 360) / 15;
+}
+function hms(h) { const s = Math.floor(h * 3600 + 1e-6) % 86400;
+  return [s / 3600 | 0, (s / 60 | 0) % 60, s % 60].map(v => String(v).padStart(2, "0")).join(":"); }
+function tickClock() {
+  const t = Date.now() / 1000 + clk.off;
+  $("lst").textContent = clk.lon == null ? "needs a location" : hms(lstHours(t, clk.lon));
+  $("lst").title = clk.lon == null ? "" : `at longitude ${clk.lon.toFixed(3)}° (${clk.lonSrc === "GPS" ? "GPS fix" : clk.lonSrc})`;
+  let tz = clk.tz, how = clk.zip ? `ZIP ${clk.zip}` : "entered location";
+  if (!tz) { tz = Intl.DateTimeFormat().resolvedOptions().timeZone; how = "this browser"; }
+  $("ltLab").textContent = `Local time (${how})`;
+  try {
+    $("ltime").textContent = new Intl.DateTimeFormat(undefined, { timeZone: tz, hour: "numeric", minute: "2-digit",
+      second: "2-digit", timeZoneName: "short" }).format(new Date(t * 1000));
+    $("ltime").title = tz;
+  } catch (e) { $("ltime").textContent = "–"; }
+}
+setInterval(tickClock, 1000);
+
 async function refresh() {
   try {
     const d = await api("/api/current");
@@ -611,6 +637,12 @@ async function refresh() {
     $("sats").textContent = g.available ? `${g.satellites_used ?? "–"} / ${g.satellites_in_view ?? "–"}` : "–";
     $("hdop").textContent = g.hdop == null ? "–" : `${g.hdop} (${g.hdop < 1 ? "excellent" : g.hdop <= 2 ? "good" : g.hdop <= 5 ? "fair" : "poor"})`;
     $("gpsutc").textContent = g.gps_utc ? g.gps_utc.replace("T", " ").replace("+00:00", "") : "–";
+    const loc = d.location || {}, man = loc.manual || {};
+    clk.off = d.time && d.time.time ? d.time.time - Date.now() / 1000 : 0;
+    clk.lon = g.fix && g.longitude != null ? g.longitude : loc.in_use ? loc.in_use.lon : null;
+    clk.lonSrc = g.fix && g.longitude != null ? "GPS" : loc.in_use ? loc.in_use.source : null;
+    clk.tz = man.tz || null; clk.zip = man.zip || null;
+    tickClock();
     $("nmeac").textContent = g.available ? g.nmea_clients : "–";
     $("gpsTag").textContent = !g.available ? "no data" : g.fix ? `${g.fix_type} fix` : "searching";
     $("gpsTag").className = "tag " + (g.fix ? "good" : "warn");
