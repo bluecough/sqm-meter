@@ -1108,7 +1108,25 @@ def view_night(date):
     _, conv, site = trend_inputs()
     d = trends.series(path, conv, site)
     d["night"] = date
+    d["sky"] = night_sky(date, d.get("site"))
     return d
+
+def night_sky(date, site):
+    """Sun and Moon altitude every 10 minutes over the whole night (local noon to noon), for the
+    Sun and Moon card: the full curves, including hours that weren't logged or are still to come."""
+    s = site if site and site[0] is not None else (current_site() or None)
+    if not s:
+        return None
+    lat, lon = s[0], s[1]
+    y, m, dd = (int(x) for x in date.split("-"))
+    t0 = datetime(y, m, dd, 12, tzinfo=timezone.utc).timestamp() - lon / 15.0 * 3600
+    try:
+        t, sa, ma = trends._alts_grid(t0, t0 + 86400, lat, lon, step=600.0)
+    except Exception as e:                       # never break the night view over an ephemeris error
+        print(f"sqm-meter: Sun/Moon curve for {date} failed: {e}", flush=True)
+        return None
+    return {"start": round(t0), "end": round(t0 + 86400), "step": 600, "t0": round(float(t[0])),
+            "sun": [round(float(v), 1) for v in sa], "moon": [round(float(v), 1) for v in ma]}
 
 
 # ---------------------------------------------------------------- calibration actions (lock held)
@@ -1557,6 +1575,7 @@ def mcp_night(a):
     every = max(1, int(a.get("every_minutes", 5)))
     if isinstance(d.get("rows"), list):
         d["rows"] = d["rows"][::every]
+    d.pop("sky", None)              # the card's 10-minute curves; the rows carry sun_alt / moon_alt
     return d
 
 def mcp_logs(_):

@@ -152,6 +152,7 @@
   .plot { position: relative; }
   .plot canvas { height: 240px; cursor: crosshair; }
   .plot canvas.sq { height: 260px; }
+  .plot canvas.alt { height: 200px; }
   .plot.hist canvas { height: 260px; cursor: default; }
   .tip { position: absolute; pointer-events: none; display: none; background: var(--bg); border: 1px solid var(--line);
          border-radius: 6px; padding: 6px 8px; font-size: 12px; line-height: 1.4; white-space: nowrap; z-index: 2;
@@ -176,6 +177,7 @@
   body.night .tnbar .nautical { background: #470d09; } body.night .tnbar .astronomical { background: #260604; }
   body.night .tnbar .dark { background: #000; } body.night .tnbar .moon { background: #ff3b30; }
   .tnaxis { position: relative; height: 16px; font-size: 11px; color: var(--dim); }
+
   .tnaxis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
   .tn .kv dd.past, .tn .kv dt.past { opacity: .5; }
   #lt-msg { min-height: 1.2em; font-size: 13px; margin-top: 6px; }
@@ -439,6 +441,18 @@
     <dl class="kv" id="nKv" style="max-width:520px"></dl>
   </section>
 
+  <section class="card" id="sunmoon">
+    <h2>Sun and Moon <span id="smTag" class="tag">–</span></h2>
+    <div class="plot"><canvas id="smChart" class="alt"></canvas><div class="tip"></div></div>
+    <div class="legend">
+      <span><i style="background:var(--chart2)"></i>Sun</span>
+      <span><i style="background:var(--chart)"></i>Moon</span>
+      <span><i class="dash" style="border-color:var(--dim)"></i>horizon and −18° (astronomical darkness)</span>
+      <span><i class="band tw"></i>Sun above −18°</span>
+    </div>
+    <p class="hint" id="smHint" style="font-size:12px;color:var(--dim);margin:8px 0 0">Height above the horizon, in degrees, for the night picked under Trends, local noon to noon.</p>
+  </section>
+
   <section class="card">
     <h2>Calibration</h2>
     <div class="kv" style="margin:0 0 14px;max-width:420px">
@@ -519,7 +533,6 @@
     never gets fully dark), and Trends at local
     midnight of each night (solar midnight, from your longitude).</p>
 </footer>
-
 
 <script>
 const $ = id => document.getElementById(id);
@@ -1495,6 +1508,41 @@ function markNight() {
   for (const tr of $("tTable").tBodies[0].rows) tr.classList.toggle("on", tr.dataset.night === $("tNight").value);
 }
 
+function drawSunMoon() {
+  const d = nData, k = d && d.sky;
+  const now = Date.now() / 1000;
+  if (!k) {
+    $("smTag").textContent = d ? d.night : "–";
+    plot($("smChart"), { x0: 0, x1: 1, xTicks: () => [], series: [],
+      empty: d ? "No location for this night yet: wait for a GPS fix or enter a ZIP code." : "Pick a night under Trends." });
+    return;
+  }
+  const ts = k.sun.map((_, i) => k.t0 + i * k.step);
+  const all = k.sun.concat(k.moon);
+  const lo = Math.max(-90, Math.floor(Math.min(...all) / 15) * 15), hi = Math.min(90, Math.ceil(Math.max(...all) / 15) * 15);
+  const bands = [];
+  let a = null;
+  ts.forEach((t, i) => { const up = k.sun[i] >= -18;
+    if (up && a == null) a = t; if (!up && a != null) { bands.push([a, t, alpha(cssv("--dim"), 0.22)]); a = null; } });
+  if (a != null) bands.push([a, k.end, alpha(cssv("--dim"), 0.22)]);
+  const ticks = (x0, x1, pw) => { const out = [], t0 = new Date(x0 * 1000), every = pw < 520 ? 6 : 3; t0.setMinutes(0, 0, 0);
+    for (let t = t0.getTime() / 1000 + 3600; t <= x1 - 1800; t += 3600)
+      if (new Date(t * 1000).getHours() % every === 0 && t >= x0 + 1800) out.push({ x: t, label: fmtClock(t) });
+    return out; };
+  const sky = v => v > -0.833 ? "daylight" : v > -6 ? "civil twilight" : v > -12 ? "nautical twilight" : v > -18 ? "astronomical twilight" : "dark";
+  const series = [
+    { pts: [[k.start, 0], [k.end, 0]], color: cssv("--dim"), width: 1.2 },
+    { pts: [[k.start, -18], [k.end, -18]], color: cssv("--dim"), width: 1, dash: true },
+    { pts: ts.map((t, i) => [t, k.sun[i]]), color: cssv("--chart2"), width: 2 },
+    { pts: ts.map((t, i) => [t, k.moon[i]]), color: cssv("--chart"), width: 2 }];
+  const live = now >= k.start && now <= k.end;
+  if (live) series.push({ pts: [[now, lo], [now, hi]], color: cssv("--text"), width: 1 });
+  $("smTag").textContent = live ? `${d.night} · now` : d.night;
+  plot($("smChart"), { x0: k.start, x1: k.end, xTicks: ticks, items: ts.map((t, i) => ({ x: t, i })), bands,
+    tip: it => `<b>${fmtClock(it.x)}</b><br>Sun ${k.sun[it.i].toFixed(1)}° (${sky(k.sun[it.i])})` +
+      `<br>Moon ${k.moon[it.i].toFixed(1)}°${k.moon[it.i] > -0.833 ? ", up" : ", down"}`,
+    yl: { range: [lo, hi], fmt: v => `${v.toFixed(0)}°` }, series });
+}
 function drawNight() {
   const d = nData, R = d ? d.rows : [];
   const x0 = R.length ? R[0].t : 0, x1 = R.length ? Math.max(R[R.length - 1].t, x0 + 60) : 1;
@@ -1511,6 +1559,8 @@ function drawNight() {
     series: [{ pts: R.map(r => [r.t, r.mpsas]), color: cssv("--chart"), gap: 180 },
              { axis: "R", pts: R.map(r => [r.t, r.temp_c == null ? null : toT(r.temp_c)]), color: cssv("--chart2"), gap: 180, width: 1.2 }]
   });
+
+  drawSunMoon();
 
   const F = R.filter(r => r.lat != null && r.lon != null);
   let sc = { items: [], ext: 2, drms2: 0 };
@@ -1750,6 +1800,7 @@ async function loadTonight() {
   drawTonight();
 }
 loadTonight(); setInterval(loadTonight, 300000); setInterval(drawTonight, 30000);
+setInterval(drawSunMoon, 60000);
 </script>
 </body>
 </html>

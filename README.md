@@ -591,6 +591,10 @@ a year, or all):
 - **Night of**: click any night in the charts or the table to see it minute by minute: sky
   brightness and temperature with twilight and Moon-up shading, the GPS fixes scattered
   around that night's average (with the 2DRMS circle), and altitude and satellites over time.
+- **Sun and Moon** (the card under Trends): the Sun's and Moon's height above the horizon for
+  the same night, every 10 minutes from local noon to noon, with the horizon, the −18° line
+  where astronomical darkness starts, and a line for now when it's tonight. The curves cover
+  the whole night, including hours that weren't logged or are still to come.
 
 Hover over a chart for values. The same data is available as JSON from
 `/api/trends?nights=30` and `/api/night?date=YYYY-MM-DD`.
