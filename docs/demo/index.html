@@ -197,6 +197,9 @@
   .logs td .row { justify-content: flex-end; gap: 6px; }
   .logs .now { color: var(--good); font-size: 12px; margin-left: 6px; }
   #preview { font-size: 13px; color: var(--dim); margin-top: 8px; }
+  .foot { max-width: 1100px; margin: 0 auto; padding: 0 16px 28px; }
+  .foot p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--dim); }
+  .foot b { font-weight: 600; }
   #preview code { color: var(--text); }
   a { color: var(--accent); }
   @media (max-width: 520px) { .big { font-size: 36px; } }
@@ -507,6 +510,16 @@
     <div id="lmsg"></div>
   </section>
 </main>
+<footer class="foot">
+  <p><b>Moon phase.</b> “Moon lit” is the fraction of the Moon's disc lit by the Sun, as seen from
+    Earth: (1 + cos <i>i</i>) / 2, where <i>i</i> is the phase angle (the Sun–Moon–Earth angle).
+    The Moon is waxing while it sits less than 180° east of the Sun in ecliptic longitude.
+    Positions come from <span id="moonEph">NASA JPL's DE421 ephemeris through Skyfield</span>.
+    The Tonight card gives the phase at the middle of astronomical darkness (or of the night, when it
+    never gets fully dark), and Trends at local
+    midnight of each night (solar midnight, from your longitude).</p>
+</footer>
+
 
 <script>
 const $ = id => document.getElementById(id);
@@ -1731,6 +1744,9 @@ function drawTonight() {
 }
 async function loadTonight() {
   try { tnData = await api("/api/tonight"); } catch (e) { tnData = { ok: false, error: e.message }; }
+  if (tnData && tnData.ephemeris) $("moonEph").textContent = /DE421/.test(tnData.ephemeris)
+    ? "NASA JPL's DE421 ephemeris through Skyfield"
+    : "the Astronomical Almanac's low-precision formulas (to about 0.2 percentage points), because the DE421 ephemeris isn't loaded";
   drawTonight();
 }
 loadTonight(); setInterval(loadTonight, 300000); setInterval(drawTonight, 30000);
