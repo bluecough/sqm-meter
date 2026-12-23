@@ -8,20 +8,11 @@ The board serves a web UI with live readings, history and calibration, an **ASCO
 ObservingConditions** device (no Windows driver needed), and the raw GPS **NMEA stream over
 TCP**.
 
-| | |
-|---|---|
-| ![The meter from the USB-C side](docs/images/case_hero.png) | ![The antenna and thermo pod side](docs/images/case_antenna_side.png) |
-| ![On the 10° tilt mount, clamped to a sheet-metal lip](docs/images/case_on_mount.png) | ![Exploded view of the parts](docs/images/case_exploded.png) |
+**[Try the live demo](https://bluecough.github.io/sqm-meter/demo/)**: the real web UI running on
+two years of simulated readings at a sample location. Buttons that would change the board show a
+notice instead. (The page is served by GitHub Pages from [`docs/demo/`](docs/demo/).)
 
-Renders of the current CAD (light PETG body, black tube and window cap, TPU rain boots in orange).
-More in [`docs/images/`](docs/images/).
-
-**Try the web page:** [`docs/demo/`](docs/demo/) is the real web UI running on two years of
-simulated readings at a sample location; the buttons that would change the board show a notice
-instead. With GitHub Pages turned on for the `docs` folder it opens at
-`https://bluecough.github.io/sqm-meter/demo/`.
-
-![The dashboard on simulated data at a sample location: sky brightness, light sensor, environment with nearby weather, GPS, location and time, tonight's twilight and Moon, and 24 hours of history](docs/images/dashboard.png)
+Renders of the enclosure CAD are in [`docs/images/`](docs/images/).
 
 ## Repository layout
 
