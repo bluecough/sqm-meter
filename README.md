@@ -340,9 +340,10 @@ the menu shows the command's output.
 
 ### Apple Home (HomeKit)
 
-A small bridge on the board shows the meter in the Home app as **SQM Meter** with six
-sensors, so Siri answers "What's the outside temperature?" or "What's the dew point?" and Home
-can notify you about dew:
+A small bridge on the board shows the meter in the Home app as **SQM Meter** with five
+sensors, so Siri answers "What's the outside temperature?" or "What's the dew point?". None of
+them raises alerts: dew shows as the Dew Point value (and on the web page), not as a
+notification.
 
 | Accessory | HomeKit type | Value |
 |---|---|---|
@@ -351,7 +352,6 @@ can notify you about dew:
 | Dew Point | temperature sensor | the dew point (Home shows your units) |
 | Sky Quality | light sensor | sky brightness in mag/arcsec² (Home labels it "lux"; HomeKit has no sky-quality type) |
 | Sky Light | light sensor | real illuminance from the TSL2591, lux |
-| Dew Risk | leak sensor | "leak detected" when the temperature is within 2.5 °C of the dew point |
 
 It runs on the board's Linux side, outside the App Lab container (HomeKit finds accessories by
 Bonjour multicast, which Docker doesn't pass through), and reads the app's own API. Install once:
@@ -578,8 +578,7 @@ curl -X POST -H "Content-Type: application/json" -d '{"enabled":false}' http://<
 curl http://<board-ip>:5001/api/weather
 ```
 
-The HomeKit **Dew Risk** sensor still goes by the humidity alone, because wet optics need
-attention whether the water came from dew or rain.
+Apple Home isn't affected: it shows the Dew Point value and raises no dew or rain alerts.
 
 ## Trends
 
@@ -602,6 +601,8 @@ a year, or all):
   the same night, every 10 minutes from local noon to noon, with the horizon, the −18° line
   where astronomical darkness starts, and a line for now when it's tonight. The curves cover
   the whole night, including hours that weren't logged or are still to come.
+  A link under it opens [Astrospheric](https://www.astrospheric.com)'s cloud, seeing and
+  transparency forecast for the location in use (North America only).
 
 Hover over a chart for values. The same data is available as JSON from
 `/api/trends?nights=30` and `/api/night?date=YYYY-MM-DD`.

@@ -453,6 +453,8 @@
       <span><i class="band tw"></i>Sun above −18°</span>
     </div>
     <p class="hint" id="smHint" style="font-size:12px;color:var(--dim);margin:8px 0 0">Height above the horizon, in degrees, for the night picked under Trends, local noon to noon.</p>
+    <p style="font-size:13px;margin:8px 0 0" id="smAstroRow" hidden>Cloud, seeing and transparency forecast for this location:
+      <a id="smAstro" target="_blank" rel="noopener" title="Astrospheric's astronomy forecast (North America)">open in Astrospheric ↗</a></p>
   </section>
 
   <section class="card">
@@ -754,6 +756,9 @@ async function refresh() {
     clk.lon = g.fix && g.longitude != null ? g.longitude : loc.in_use ? loc.in_use.lon : null;
     clk.lonSrc = g.fix && g.longitude != null ? "GPS" : loc.in_use ? loc.in_use.source : null;
     clk.tz = man.tz || null; clk.zip = man.zip || null; clk.country = man.country || null;
+    const use = loc.in_use;                  // Astrospheric forecast link, built from the location in use
+    $("smAstroRow").hidden = !use;
+    if (use) $("smAstro").href = `https://www.astrospheric.com/?Latitude=${use.lat.toFixed(4)}&Longitude=${use.lon.toFixed(4)}&Loc=Forecast`;
     tickClock();
     $("nmeac").textContent = g.available ? g.nmea_clients : "–";
     $("gpsTag").textContent = !g.available ? "no data" : g.fix ? `${g.fix_type} fix` : "searching";

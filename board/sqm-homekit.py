@@ -11,8 +11,9 @@ on this board and shows up in the Home app as a bridge with:
   Sky Quality           light sensor whose value is the sky brightness in mag/arcsec^2
                         (HomeKit has no sky-quality type; Home shows it with a "lux" label)
   Sky Light             light sensor, real illuminance in lux from the TSL2591
-  Dew Risk              leak sensor: "leak detected" when the temperature is within 2.5 C
-                        of the dew point, so Home can notify you
+
+There's deliberately no alerting accessory for dew (an earlier version had a "Dew Risk" leak
+sensor, which made Home raise leak alerts); the Dew Point sensor shows it without notifying.
 
 Pairing state lives in STATE_DIR; delete accessory.state there to pair again from scratch.
 """
@@ -125,24 +126,16 @@ class SkyLight(Sensor):
         return None if lux is None else min(100000.0, max(0.0001, round(lux, 4)))
 
 
-class DewRisk(Sensor):
-    SERVICE, CHAR = "LeakSensor", "LeakDetected"
-    def read(self, d):
-        e = d.get("environment") or {}
-        if not e.get("ok") or e.get("stale") or e.get("dew_risk") is None:
-            return None
-        return 1 if e["dew_risk"] else 0
-
-
 def main():
     os.makedirs(STATE_DIR, exist_ok=True)
     driver = AccessoryDriver(port=PORT, persist_file=os.path.join(STATE_DIR, "accessory.state"))
     bridge = Bridge(driver, "SQM Meter")
     bridge.set_info_service(manufacturer="DIY", model="SQM meter bridge", serial_number="sqm-bridge")
-    for cls, name in ((Temperature, "Outside Temperature"), (Humidity, "Outside Humidity"), (DewPoint, "Dew Point"),
-                      (SkyQuality, "Sky Quality"), (SkyLight, "Sky Light"), (DewRisk, "Dew Risk")):
+    layout = ((Temperature, "Outside Temperature"), (Humidity, "Outside Humidity"), (DewPoint, "Dew Point"),
+              (SkyQuality, "Sky Quality"), (SkyLight, "Sky Light"))
+    for cls, name in layout:
         bridge.add_accessory(cls(driver, name))
-    driver.add_accessory(accessory=bridge)
+    driver.add_accessory(accessory=bridge)   # HAP-python bumps the config number when this list changes
     code = driver.state.pincode.decode()
     with open(os.path.join(STATE_DIR, "setup-code.txt"), "w") as f:
         f.write(code + "\n")
