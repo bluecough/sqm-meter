@@ -35,7 +35,7 @@ calibration (zero point, offset, dark), keeps history, logs CSV, and serves:
   GET  /api/time                  clock status: GPS / NTP offsets, correction in use
   POST /api/time/ntp              {"server": "pool.ntp.org"}  set server ('' = off) and check now
   GET  /api/location              location in use (GPS fix, ZIP / manual, or last GPS)
-  POST /api/location/zip          {"zip": "10001"}   look up and use when the GPS has no fix
+  POST /api/location/zip          {"zip": "10001", "country": "US"}   look up a ZIP / postcode, used without GPS
   POST /api/location/manual       {"lat": 40.75, "lon": -73.99, "place": "back yard"}
   POST /api/location/clear
   POST /api/time/browser          {"t": <ms since 1970>}  the web page's clock, last-resort time
@@ -59,6 +59,7 @@ import mcp_server as mcp
 import trends
 import timesrc
 import weather
+import postcodes
 from gps import GPS
 
 PORT = int(os.environ.get("SQM_PORT", "5001"))
@@ -178,27 +179,6 @@ def zip_tz_worker():
 def zip_tz_lookup():
     threading.Thread(target=zip_tz_worker, daemon=True).start()
 
-def zip_lookup(z):
-    """US ZIP code -> place and centre coordinates (zippopotam.us, free, no key)."""
-    z = str(z).strip()
-    if not re.fullmatch(r"\d{5}", z):
-        raise ValueError("enter a 5-digit US ZIP code")
-    last = None
-    for base in ("https://api.zippopotam.us/us/", "http://api.zippopotam.us/us/"):
-        try:
-            with urllib.request.urlopen(urllib.request.Request(base + z, headers={"User-Agent": "sqm-meter"}),
-                                        timeout=6) as r:
-                d = json.load(r)
-            p = d["places"][0]
-            return {"zip": z, "place": f'{p["place name"]}, {p["state abbreviation"]}',
-                    "lat": round(float(p["latitude"]), 4), "lon": round(float(p["longitude"]), 4)}
-        except urllib.error.HTTPError as e:
-            if e.code == 404:
-                raise ValueError(f"ZIP code {z} not found")
-            last = e
-        except (urllib.error.URLError, OSError, KeyError, IndexError, ValueError) as e:
-            last = e
-    raise ValueError(f"couldn't look up the ZIP code ({last}); enter latitude and longitude instead")
 NIGHT_RE = re.compile(r"^sqm_(\d{4}-\d{2}-\d{2})\.csv$")
 LEGACY_RE = re.compile(r"^sqm_log[\w.-]*\.csv$")
 
@@ -715,7 +695,7 @@ tonight_cache = {}
 def view_tonight():
     site = current_site()
     if not site:
-        return {"ok": False, "error": "no location yet: wait for a GPS fix or enter a ZIP code"}
+        return {"ok": False, "error": "no location yet: wait for a GPS fix or enter a ZIP / postcode"}
     now = wallclock()
     d, t0, t1 = night_window(now)
     key = (d.isoformat(), round(site[0], 2), round(site[1], 2), trends.backend())
@@ -986,7 +966,8 @@ def say_gps(metric=False):
     out += "."
     s = current_site()
     if s and s[2] == "zip":
-        out += f" Using ZIP code {settings['manual']['zip']} for the location."
+        m = settings["manual"]
+        out += f" Using {postcodes.label(m.get('country'))} {m['zip']} for the location."
     elif s and s[2] in ("manual", "last_gps"):
         out += " Using the " + ("entered coordinates" if s[2] == "manual" else "last GPS position") + " for the location."
     return out
@@ -1297,7 +1278,7 @@ def act_weather(body):
     return {"weather": WX.view()}
 
 def act_zip(body):
-    m = zip_lookup(body.get("zip", ""))          # network: outside the main lock
+    m = postcodes.lookup(body.get("country") or "US", body.get("zip", ""))   # network: outside the main lock
     with lock:
         settings["manual"] = m
         save_settings()
@@ -1310,8 +1291,11 @@ def act_manual(body):
     if not (-90 <= lat <= 90 and -180 <= lon <= 180):
         raise ValueError("latitude must be -90..90 and longitude -180..180")
     with lock:
-        z = str(body.get("zip") or "").strip()
-        settings["manual"] = {"zip": z if re.fullmatch(r"\d{5}", z) else None,
+        c = str(body.get("country") or "US").upper()
+        c = c if c in postcodes.COUNTRIES else None
+        z = postcodes.normalize(c, body.get("zip")) if c and body.get("zip") else ""
+        settings["manual"] = {"zip": z if re.fullmatch(r"[A-Z0-9][A-Z0-9 -]{1,9}", z) else None,
+                              "country": c,
                               "place": str(body.get("place") or "")[:60] or None,
                               "lat": round(lat, 5), "lon": round(lon, 5)}
         save_settings()

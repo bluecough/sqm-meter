@@ -261,11 +261,13 @@
         <dt>This browser vs board clock</dt><dd id="clkBr">–</dd>
       </dl>
       <form id="fZip" class="row">
-        <label>ZIP code <input name="zip" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="10001" style="width:7em" required></label>
-        <button class="primary">Look up and use</button>
+        <label>Country <select name="country" id="pcCountry" style="max-width:13em"></select></label>
+        <label><span id="pcLab">ZIP code</span> <input name="zip" id="pcCode" inputmode="numeric" maxlength="10" placeholder="10001" style="width:7em" required></label>
+        <button class="primary" id="pcGo">Look up and use</button>
         <button type="button" id="locClear" class="danger">Clear</button>
       </form>
-      <details><summary>Enter latitude and longitude instead</summary>
+      <p class="hint" id="pcNote" hidden style="margin-top:6px"></p>
+      <details id="llBox"><summary>Enter latitude and longitude instead</summary>
         <form id="fLL" class="row">
           <label>Lat <input name="lat" type="number" step="0.0001" min="-90" max="90" style="width:7.5em" required></label>
           <label>Lon <input name="lon" type="number" step="0.0001" min="-180" max="180" style="width:8em" required></label>
@@ -278,7 +280,7 @@
         <label>NTP server <input name="server" placeholder="pool.ntp.org" style="width:12em"></label>
         <button>Save and check</button>
       </form>
-      <p class="hint">The ZIP location is used whenever the GPS has no fix: for night boundaries and for
+      <p class="hint">The ZIP / postcode location is used whenever the GPS has no fix: for night boundaries and for
         twilight and the Moon in Trends. The weather lookup sends the location rounded to about 1 km. Time is checked against GPS when it has a fix, then NTP, then
         a web server's clock, then this computer's clock; the board clock is used as is while it
         agrees to within 2 s.</p>
@@ -586,7 +588,7 @@ function renderCal(c) {
 }
 
 // sidereal and local time, ticking every second from the board's (GPS-checked) clock
-const clk = { off: 0, lon: null, lonSrc: null, tz: null, zip: null };
+const clk = { off: 0, lon: null, lonSrc: null, tz: null, zip: null, country: null };
 function lstHours(t, lon) {                    // mean sidereal time (IAU 1982 GMST) + east longitude
   const d = t / 86400 + 2440587.5 - 2451545.0, T = d / 36525;
   const g = 280.46061837 + 360.98564736629 * d + 0.000387933 * T * T - T * T * T / 38710000;
@@ -598,7 +600,7 @@ function tickClock() {
   const t = Date.now() / 1000 + clk.off;
   $("lst").textContent = clk.lon == null ? "needs a location" : hms(lstHours(t, clk.lon));
   $("lst").title = clk.lon == null ? "" : `at longitude ${clk.lon.toFixed(3)}° (${clk.lonSrc === "GPS" ? "GPS fix" : clk.lonSrc})`;
-  let tz = clk.tz, how = clk.zip ? `ZIP ${clk.zip}` : "entered location";
+  let tz = clk.tz, how = clk.zip ? `${ZIP_LANDS.includes(clk.country || "US") ? "ZIP" : "postcode"} ${clk.zip}` : "entered location";
   if (!tz) { tz = Intl.DateTimeFormat().resolvedOptions().timeZone; how = "this browser"; }
   $("ltLab").textContent = `Local time (${how})`;
   try {
@@ -690,7 +692,7 @@ async function refresh() {
     clk.off = d.time && d.time.time ? d.time.time - Date.now() / 1000 : 0;
     clk.lon = g.fix && g.longitude != null ? g.longitude : loc.in_use ? loc.in_use.lon : null;
     clk.lonSrc = g.fix && g.longitude != null ? "GPS" : loc.in_use ? loc.in_use.source : null;
-    clk.tz = man.tz || null; clk.zip = man.zip || null;
+    clk.tz = man.tz || null; clk.zip = man.zip || null; clk.country = man.country || null;
     tickClock();
     $("nmeac").textContent = g.available ? g.nmea_clients : "–";
     $("gpsTag").textContent = !g.available ? "no data" : g.fix ? `${g.fix_type} fix` : "searching";
@@ -826,7 +828,7 @@ async function loadWifi() {
 loadWifi(); setInterval(loadWifi, 15000);
 
 // ---------------------------------------------------------------- location and time
-const SRC = { gps: "GPS fix", zip: "ZIP code", manual: "entered coordinates", last_gps: "last GPS position" };
+const SRC = { gps: "GPS fix", zip: "ZIP / postcode", manual: "entered coordinates", last_gps: "last GPS position" };
 function ltMsg(t, ok) { const m = $("lt-msg"); m.textContent = t; m.className = ok ? "ok" : "err"; }
 function secs(v) {
   if (v == null) return "–";
@@ -836,8 +838,9 @@ function secs(v) {
 function renderLT(t, l) {
   if (!t || !l) { $("locTag").textContent = "restart the app"; $("locTag").className = "tag warn"; return; }
   const u = l.in_use, m = l.manual;
-  $("locUse").textContent = !u ? "none yet" : u.source === "zip" && m ? `ZIP ${m.zip} (${m.place})` :
+  $("locUse").textContent = !u ? "none yet" : u.source === "zip" && m ? `${pcLabelCap(m.country)} ${m.zip} (${m.place}${m.country && m.country !== "US" ? ", " + m.country : ""})` :
     u.source === "manual" && m && m.place ? `${SRC.manual} (${m.place})` : SRC[u.source];
+  if (!pcTouched && m && m.country && PC[m.country] && $("pcCountry").value !== m.country) { $("pcCountry").value = m.country; pcSync(); }
   $("locXY").textContent = u ? `${u.lat.toFixed(4)}, ${u.lon.toFixed(4)}` : "–";
   $("clkUse").textContent = t.corrected ? `corrected ${secs(t.applied_offset_s)} from ${t.source}`
     : t.source === "system" ? "board clock (no GPS time or NTP yet)" : `board clock, checked against ${t.source}`;
@@ -846,28 +849,149 @@ function renderLT(t, l) {
   $("clkNtp").textContent = t.ntp_offset_s == null ? (t.ntp_error ? (t.ntp_server ? "board can't reach it (hover for details)" : "off") : "checking…")
     : `${secs(t.ntp_offset_s)} · ${t.ntp_server}${t.ntp_method === "web" ? " (web clock, NTP blocked)" : ""}, ${age(t.ntp_age_s)} ago`;
   $("clkBr").textContent = t.browser_offset_s == null ? "–" : secs(t.browser_offset_s) + (t.source === "browser" ? " (in use)" : "");
-  $("locTag").textContent = `${u ? { gps: "GPS", last_gps: "last GPS", zip: "ZIP", manual: "manual" }[u.source] : "no location"} · ${t.source} time`;
+  $("locTag").textContent = `${u ? { gps: "GPS", last_gps: "last GPS", zip: ZIP_LANDS.includes(m && m.country || "US") ? "ZIP" : "postcode", manual: "manual" }[u.source] : "no location"} · ${t.source} time`;
   $("locTag").className = "tag " + (u && t.source !== "system" ? "good" : "warn");
   const f = $("fNtp").elements.server;
   if (document.activeElement !== f && !f.dataset.touched) f.value = t.ntp_server ?? "";
 }
 $("fNtp").elements.server.oninput = e => e.target.dataset.touched = "1";
+// countries zippopotam.us covers: [code, name, example it accepts, what to type when it isn't the whole code]
+// (same table as postcodes.py on the board)
+const PC_COUNTRIES = [
+  ["US", "United States", "10001", null],
+  ["AD", "Andorra", "AD100", null],
+  ["AR", "Argentina", "1601", "the 4 digits"],
+  ["AS", "American Samoa", "96799", null],
+  ["AT", "Austria", "1010", null],
+  ["AU", "Australia", "2000", null],
+  ["BD", "Bangladesh", "1000", null],
+  ["BE", "Belgium", "1000", null],
+  ["BG", "Bulgaria", "1000", null],
+  ["BR", "Brazil", "01000-000", null],
+  ["CA", "Canada", "M5V", "the first 3 characters"],
+  ["CH", "Switzerland", "8001", null],
+  ["CZ", "Czech Republic", "100 00", null],
+  ["DE", "Germany", "10115", null],
+  ["DK", "Denmark", "1050", null],
+  ["DO", "Dominican Republic", "10101", null],
+  ["ES", "Spain", "28001", null],
+  ["FI", "Finland", "00100", null],
+  ["FO", "Faroe Islands", "100", null],
+  ["FR", "France", "75001", null],
+  ["GB", "United Kingdom", "SW1A", "the first half (outward code)"],
+  ["GF", "French Guiana", "97300", null],
+  ["GG", "Guernsey", "GY1", "the first half (outward code)"],
+  ["GL", "Greenland", "3900", null],
+  ["GP", "Guadeloupe", "97100", null],
+  ["GT", "Guatemala", "01001", null],
+  ["GU", "Guam", "96910", null],
+  ["HR", "Croatia", "10000", null],
+  ["HU", "Hungary", "1011", null],
+  ["IM", "Isle of Man", "IM1", "the first half (outward code)"],
+  ["IN", "India", "110001", null],
+  ["IS", "Iceland", "101", null],
+  ["IT", "Italy", "00118", null],
+  ["JE", "Jersey", "JE2", "the first half (outward code)"],
+  ["JP", "Japan", "100-0001", null],
+  ["LI", "Liechtenstein", "9490", null],
+  ["LK", "Sri Lanka", "00100", null],
+  ["LT", "Lithuania", "01001", null],
+  ["LU", "Luxembourg", "L-1009", null],
+  ["MC", "Monaco", "98000", null],
+  ["MD", "Moldova", "MD-2001", null],
+  ["MH", "Marshall Islands", "96960", null],
+  ["MK", "North Macedonia", "1000", null],
+  ["MP", "Northern Mariana Islands", "96950", null],
+  ["MQ", "Martinique", "97200", null],
+  ["MX", "Mexico", "06000", null],
+  ["MY", "Malaysia", "50000", null],
+  ["NL", "Netherlands", "1012", "the 4 digits"],
+  ["NO", "Norway", "0150", null],
+  ["NZ", "New Zealand", "6011", null],
+  ["PH", "Philippines", "1000", null],
+  ["PK", "Pakistan", "44000", null],
+  ["PL", "Poland", "00-001", null],
+  ["PM", "Saint Pierre and Miquelon", "97500", null],
+  ["PR", "Puerto Rico", "00901", null],
+  ["PT", "Portugal", "1000-001", null],
+  ["RE", "Réunion", "97400", null],
+  ["RU", "Russia", "101000", null],
+  ["SE", "Sweden", "111 20", null],
+  ["SI", "Slovenia", "1000", null],
+  ["SJ", "Svalbard and Jan Mayen", "9170", null],
+  ["SK", "Slovakia", "811 01", null],
+  ["SM", "San Marino", "47890", null],
+  ["TH", "Thailand", "10100", null],
+  ["TR", "Turkey", "06420", null],
+  ["VA", "Vatican City", "00120", null],
+  ["VI", "US Virgin Islands", "00802", null],
+  ["YT", "Mayotte", "97600", null],
+  ["ZA", "South Africa", "0002", null]];
+const PC = Object.fromEntries(PC_COUNTRIES.map(c => [c[0], c]));
+const ZIP_LANDS = ["US", "AS", "GU", "MH", "MP", "PR", "VI"];
+const pcLabel = c => ZIP_LANDS.includes(c || "US") ? "ZIP code" : "postcode";
+const pcLabelCap = c => pcLabel(c)[0].toUpperCase() + pcLabel(c).slice(1);
+function pcNormalize(c, code) {             // mirrors postcodes.normalize on the board
+  let z = String(code || "").trim().toUpperCase().replace(/\s+/g, " ");
+  const d = z.replace(/\D/g, "");
+  if (["GB", "GG", "IM", "JE"].includes(c)) z = z.includes(" ") ? z.split(" ")[0] : (z.length > 4 ? z.slice(0, -3) : z);
+  else if (c === "CA") z = z.replace(/ /g, "").slice(0, 3);
+  else if (c === "NL") z = d.slice(0, 4);
+  else if (ZIP_LANDS.includes(c)) z = d.slice(0, 5);
+  else if (["CZ", "SK", "SE"].includes(c) && d.length === 5) z = `${d.slice(0, 3)} ${d.slice(3)}`;
+  else if (c === "PL" && d.length === 5) z = `${d.slice(0, 2)}-${d.slice(2)}`;
+  else if (c === "PT" && d.length === 7) z = `${d.slice(0, 4)}-${d.slice(4)}`;
+  else if (c === "JP" && d.length === 7) z = `${d.slice(0, 3)}-${d.slice(3)}`;
+  else if (c === "BR" && d.length === 8) z = `${d.slice(0, 5)}-${d.slice(5)}`;
+  else if ((c === "LU" || c === "MD") && /^\d+$/.test(z)) z = `${c === "LU" ? "L" : "MD"}-${z}`;
+  else if (c === "AD" && /^\d+$/.test(z)) z = `AD${z}`;
+  return z;
+}
+(() => {                                     // the country list: United States first, then A to Z, then Other
+  const sel = $("pcCountry");
+  const rest = PC_COUNTRIES.filter(c => c[0] !== "US").sort((a, b) => a[1].localeCompare(b[1]));
+  sel.innerHTML = [PC.US, ...rest].map(c => `<option value="${c[0]}">${c[1]}</option>`).join("") +
+    `<option value="">Other country (enter latitude and longitude)</option>`;
+  sel.value = "US";
+})();
+function pcSync() {
+  const c = $("pcCountry").value, inp = $("pcCode");
+  const other = !c;
+  inp.disabled = $("pcGo").disabled = other; inp.required = !other;
+  if (other) { $("pcLab").textContent = "Postcode"; inp.placeholder = ""; $("llBox").open = true;
+               $("pcNote").hidden = false; $("pcNote").textContent = "Postcodes for this country can't be looked up: enter its latitude and longitude below."; return; }
+  const [, name, ex, note] = PC[c];
+  $("pcLab").textContent = pcLabelCap(c);
+  inp.placeholder = ex; inp.inputMode = /^[\d -]+$/.test(ex) ? "numeric" : "text";
+  inp.style.width = ex.length > 6 ? "8.5em" : "7em";
+  $("pcNote").hidden = !note;
+  $("pcNote").textContent = note ? `${name}: enter ${note} of the postcode, e.g. ${ex}. The lookup only knows that part.` : "";
+}
+let pcTouched = false;
+$("pcCountry").onchange = () => { pcTouched = true; $("pcCode").value = ""; pcSync(); };
+pcSync();
 $("fZip").onsubmit = async ev => {
-  ev.preventDefault(); ltMsg("Looking up…", true);
-  const zip = String(new FormData(ev.target).get("zip")).trim();
-  if (!/^\d{5}$/.test(zip)) return ltMsg("Enter a 5-digit US ZIP code.");
+  ev.preventDefault();
+  const c = $("pcCountry").value;
+  if (!c) return ltMsg("Enter the latitude and longitude below.");
+  const zip = pcNormalize(c, $("pcCode").value), name = pcLabel(c);
+  if (!/^[A-Z0-9][A-Z0-9 -]{1,9}$/.test(zip)) return ltMsg(`Enter a ${name} for ${PC[c][1]}, e.g. ${PC[c][2]}.`);
+  ltMsg("Looking up…", true);
   try {
     let r;
     try {            // look it up from this computer first: works even if the board can't reach the internet
-      const q = await fetch(`https://api.zippopotam.us/us/${zip}`);
-      if (q.status === 404) return ltMsg(`ZIP code ${zip} not found.`);
-      const p = (await q.json()).places[0];
-      r = (await api("/api/location/manual", { zip, place: `${p["place name"]}, ${p["state abbreviation"]}`,
-                                               lat: +(+p.latitude).toFixed(4), lon: +(+p.longitude).toFixed(4) })).result;
+      const q = await fetch(`https://api.zippopotam.us/${c.toLowerCase()}/${encodeURIComponent(zip)}`);
+      if (q.status === 404) return ltMsg(`${pcLabelCap(c)} ${zip} not found in ${PC[c][1]}.`);
+      const ps = (await q.json()).places, p = ps[0];
+      const lat = ps.reduce((a, x) => a + +x.latitude, 0) / ps.length, lon = ps.reduce((a, x) => a + +x.longitude, 0) / ps.length;
+      const region = p["state abbreviation"] || p.state || "";
+      r = (await api("/api/location/manual", { zip, country: c,
+        place: p["place name"] + (region && region !== p["place name"] ? `, ${region}` : ""),
+        lat: +lat.toFixed(4), lon: +lon.toFixed(4) })).result;
     } catch (e) {    // no internet here either: let the board try
-      r = (await api("/api/location/zip", { zip })).result;
+      r = (await api("/api/location/zip", { zip, country: c })).result;
     }
-    ltMsg(`Using ZIP ${r.manual.zip}: ${r.manual.place} (${r.manual.lat}, ${r.manual.lon}) when the GPS has no fix.`, true);
+    ltMsg(`Using ${pcLabel(c)} ${r.manual.zip}: ${r.manual.place} (${r.manual.lat}, ${r.manual.lon}) when the GPS has no fix.`, true);
     refresh(); loadTrends();
   } catch (e) { ltMsg(e.message); }
 };
@@ -878,7 +1002,7 @@ $("fLL").onsubmit = async ev => {
   catch (e) { ltMsg(e.message); }
 };
 $("locClear").onclick = () => arm($("locClear"), "Clear", "Click again", async () => {
-  try { await api("/api/location/clear", {}); ltMsg("ZIP / coordinates cleared.", true); refresh(); loadTrends(); }
+  try { await api("/api/location/clear", {}); ltMsg("ZIP / postcode / coordinates cleared.", true); refresh(); loadTrends(); }
   catch (e) { ltMsg(e.message); }
 });
 $("wxOn").onchange = async ev => {
@@ -1453,7 +1577,7 @@ function drawSunMoon() {
   if (!k) {
     $("smTag").textContent = d ? d.night : "–";
     plot($("smChart"), { x0: 0, x1: 1, xTicks: () => [], series: [],
-      empty: d ? "No location for this night yet: wait for a GPS fix or enter a ZIP code." : "Pick a night under Trends." });
+      empty: d ? "No location for this night yet: wait for a GPS fix or enter a ZIP / postcode." : "Pick a night under Trends." });
     return;
   }
   const ts = k.sun.map((_, i) => k.t0 + i * k.step);
@@ -1728,7 +1852,7 @@ function drawTonight() {
   html += row("Moon", `${Math.round(d.moon_illum * 100)}% lit, ${d.moon_waxing ? "waxing" : "waning"}`);
   kv.innerHTML = html;
   $("tnHint").textContent = `Night of ${d.night}, local noon to noon, at the ${d.site_source === "gps" ? "GPS position" :
-    d.site_source === "zip" ? "ZIP code location" : d.site_source === "manual" ? "entered location" : "last GPS position"}. ` +
+    d.site_source === "zip" ? "ZIP / postcode location" : d.site_source === "manual" ? "entered location" : "last GPS position"}. ` +
     "Twilight ends when the Sun is 6° (civil), 12° (nautical) and 18° (astronomical) below the horizon. The bar runs noon to noon: lighter is a brighter sky, the stripe under it is the Moon above the horizon, the line is now.";
 }
 async function loadTonight() {

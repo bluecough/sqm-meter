@@ -30,6 +30,7 @@ applab/sqm-meter/        the Arduino App Lab app — copy this folder to the boa
     ├── requirements.txt Skyfield + the JPL DE421 ephemeris (App Lab installs these)
     ├── timesrc.py       clock check: GPS time first, NTP as the backup
     ├── weather.py       nearby rain / snow / fog from Open-Meteo, to tell rain from dew
+    ├── postcodes.py     ZIP code / postcode lookup by country (zippopotam.us)
     └── index.html
 cad/
 ├── sqm_case.py          parametric enclosure (generates the case STLs)
@@ -505,11 +506,16 @@ curl -X POST -H "Content-Type: application/json" -d '{"date":"2026-12-01","dry_r
 The **Backup location and time** card on the web page sets the fallbacks used when the GPS has no fix
 (indoors, antenna unplugged, cold start):
 
-- **Location:** enter a US ZIP code and press **Look up and use**. Your browser looks it up
-  (zippopotam.us, free, no account) and sends the coordinates to the board, so the board itself
-  doesn't need internet; if the browser can't reach the service, the board tries. Or open
-  **Enter latitude and longitude instead**. Order of use: a live GPS fix, then the ZIP / entered
-  location, then the last GPS position seen. It sets where each night's log file starts and
+- **Location:** pick the **Country** (United States by default), enter its ZIP code or
+  postcode and press **Look up and use**. Your browser looks it up (zippopotam.us, free, no
+  account) and sends the coordinates to the board, so the board itself doesn't need internet; if
+  the browser can't reach the service, the board tries. About 70 countries are covered. In the
+  United Kingdom, Guernsey, Jersey and the Isle of Man the service only knows the first half of
+  the postcode (SW1A of SW1A 1AA), in Canada the first three characters (M5V) and in the
+  Netherlands the four digits (1012): type the full code if you like and the page keeps that
+  part. For a country that isn't listed, choose **Other country** and enter latitude and
+  longitude. Order of use: a live GPS fix, then the ZIP / postcode / entered location, then the
+  last GPS position seen. It sets where each night's log file starts and
   drives twilight and Moon times in Trends.
 - **Time:** the board has no battery-backed clock, so it can be wrong after booting without
   network. The app checks its clock against, in order: GPS time (when there is a fix), an NTP
@@ -517,16 +523,17 @@ The **Backup location and time** card on the web page sets the fallbacks used wh
   blocked, and finally the clock of the computer that has the web page open. While the board
   clock agrees to within 2 s it is used as is; otherwise the measured offset is added to every
   timestamp (logs, history, Alpaca). Leave the NTP server blank to turn NTP off.
-- **Local and sidereal time:** the GPS card shows the local time in the ZIP code's time zone
-  (looked up once from the ZIP's coordinates through Open-Meteo, and kept with the location;
-  this browser's time zone until then or without a ZIP) and the local mean sidereal time at the
-  GPS longitude (or the ZIP / entered longitude without a fix), both ticking from the board's
+- **Local and sidereal time:** the GPS card shows the local time in the ZIP code's or
+  postcode's time zone (looked up once from its coordinates through Open-Meteo, and kept with the
+  location; this browser's time zone until then or without one) and the local mean sidereal time at the
+  GPS longitude (or the ZIP / postcode / entered longitude without a fix), both ticking from the board's
   GPS-checked clock.
 
 Same from the command line:
 
 ```bash
 curl -X POST -H "Content-Type: application/json" -d '{"zip":"10001"}' http://<board-ip>:5001/api/location/zip
+curl -X POST -H "Content-Type: application/json" -d '{"zip":"SW1A","country":"GB"}' http://<board-ip>:5001/api/location/zip
 curl -X POST -H "Content-Type: application/json" -d '{"server":"pool.ntp.org"}' http://<board-ip>:5001/api/time/ntp
 curl http://<board-ip>:5001/api/time
 ```
