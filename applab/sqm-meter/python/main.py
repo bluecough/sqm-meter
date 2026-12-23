@@ -887,6 +887,13 @@ def say_sky():
             out += " Humidity is near 100 percent, so there may be fog or dew on the window."
         elif e.get("dew_risk"):
             out += " Dew may be forming on the window, which would make the sky read brighter."
+    w = WX.view()
+    if w.get("known") and w.get("jet_seeing") == "poor":
+        out += f" The jet stream overhead is strong, about {w['jet_kn']} knots, so expect poor seeing."
+    a = w.get("air") or {}
+    if a.get("known") and a.get("aod") is not None and a["aod"] >= 0.2:
+        out += (f" Aerosol optical depth is {a['aod']:.2f}, so haze or smoke is dimming the sky"
+                f"{' a lot' if a['aod'] >= 0.4 else ''}.")
     if not q.get("calibrated"):
         out += " The meter isn't calibrated yet."
     return out
@@ -915,6 +922,9 @@ def say_weather(metric=False, wet_said=False):
     if fog_reported() and wet != "said":
         out += " Fog is reported nearby."
     w = WX.view()
+    a = w.get("air") or {}
+    if a.get("known") and a.get("us_aqi") is not None and a["us_aqi"] > 100:
+        out += f" Air quality is {a['aqi_rating']}, with an AQI of {round(a['us_aqi'])}."
     if w.get("known") and w.get("wind_kmh") is not None:
         k = w["wind_kmh"]
         conv = (lambda v: v) if metric else (lambda v: v / 1.609344)

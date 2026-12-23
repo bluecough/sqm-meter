@@ -2,8 +2,10 @@
 
 The humidity sensor can't tell whether the air is near saturation because dew is forming or
 because it's raining. This asks Open-Meteo once an hour for the current weather and the last
-six hours of precipitation at the meter's location. Open-Meteo blends weather models with recent
-observations (radar-based nowcasts in North America), so it can miss a light local shower, but
+six hours of precipitation at the meter's location, plus the wind at 250 hPa (the jet stream,
+a rough guide to seeing) and, from Open-Meteo's air-quality service, the US AQI, fine particles
+and aerosol optical depth (haze, smoke and dust: sky transparency). Open-Meteo blends weather
+models with recent observations (radar-based nowcasts in North America), so it can miss a light local shower, but
 it reliably knows rain that has fallen over the area.
 
 The location is rounded to 0.01 degrees (about 1 km) before it is sent. Turn the lookup off
@@ -12,6 +14,8 @@ with POST /api/settings/weather {"enabled": false}.
 import json, threading, time, urllib.error, urllib.parse, urllib.request
 
 URL = "https://api.open-meteo.com/v1/forecast"
+AQ_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
+JET_AHEAD_H = 12          # hours of the upper-air forecast to look ahead (tonight)
 POLL_S = 3600             # once an hour
 RETRY_S = 120             # after a failure
 MAX_AGE_S = 2.5 * 3600    # older than this (two missed lookups) and the answer isn't trusted
@@ -29,6 +33,28 @@ _CODES = {0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "overcast", 45: 
 WET = set(range(51, 68)) | {80, 81, 82, 95, 96, 99}
 SNOW = {71, 73, 75, 77, 85, 86}
 FOG = {45, 48}
+
+KMH_PER_KN = 1.852
+
+def jet_rating(kn):
+    """Rough seeing guide from the 250 hPa (jet stream, ~10 km) wind: strong winds aloft
+    mean turbulent air and a blurry, boiling image. A rule of thumb, not a seeing forecast."""
+    if kn is None:
+        return None
+    return "good" if kn < 40 else "fair" if kn < 80 else "poor"
+
+def aqi_rating(a):
+    """US EPA AQI categories."""
+    if a is None:
+        return None
+    return ("good" if a <= 50 else "moderate" if a <= 100 else "unhealthy for sensitive groups" if a <= 150
+            else "unhealthy" if a <= 200 else "very unhealthy" if a <= 300 else "hazardous")
+
+def aod_rating(v):
+    """Aerosol optical depth at 550 nm: how much haze, smoke and dust dim the sky (transparency)."""
+    if v is None:
+        return None
+    return "excellent" if v < 0.1 else "good" if v < 0.2 else "hazy" if v < 0.4 else "very hazy"
 
 
 def time_zone(lat, lon):
@@ -57,6 +83,7 @@ class Weather:
         self.site, self.enabled, self.now = site, enabled, now
         self.lock = threading.Lock()
         self.data, self.error, self.fetched, self.key = None, None, 0.0, None
+        self.aq, self.aq_error, self.aq_fetched = None, None, 0.0
         self.wake = threading.Event()
 
     def start(self):
@@ -76,6 +103,12 @@ class Weather:
                     with self.lock:
                         self.error = f"{type(e).__name__}: {e}"
                     wait = RETRY_S
+                try:
+                    self._fetch_aq()
+                except Exception as e:      # air quality is a separate service: its own error
+                    with self.lock:
+                        self.aq_error = f"{type(e).__name__}: {e}"
+                    wait = RETRY_S
             self.wake.wait(wait)
             self.wake.clear()
 
@@ -86,22 +119,33 @@ class Weather:
                 self.error = "no location yet"
             return
         lat, lon = round(s[0], 2), round(s[1], 2)
-        q = urllib.parse.urlencode({
-            "latitude": lat, "longitude": lon,
-            "current": "precipitation,rain,showers,snowfall,weather_code,cloud_cover,"
-                       "wind_speed_10m,wind_direction_10m,wind_gusts_10m",
-            "wind_speed_unit": "kmh",
-            "hourly": "precipitation", "past_hours": PAST_H, "forecast_hours": 1,
-            "timezone": "GMT", "timeformat": "unixtime"})
-        req = urllib.request.Request(f"{URL}?{q}", headers={"User-Agent": "sqm-meter"})
-        with urllib.request.urlopen(req, timeout=10) as r:
-            d = json.load(r)
+        def get(hourly):
+            q = urllib.parse.urlencode({
+                "latitude": lat, "longitude": lon,
+                "current": "precipitation,rain,showers,snowfall,weather_code,cloud_cover,"
+                           "wind_speed_10m,wind_direction_10m,wind_gusts_10m",
+                "wind_speed_unit": "kmh", "hourly": hourly,
+                "past_hours": PAST_H, "forecast_hours": JET_AHEAD_H,
+                "timezone": "GMT", "timeformat": "unixtime"})
+            req = urllib.request.Request(f"{URL}?{q}", headers={"User-Agent": "sqm-meter"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return json.load(r)
+        try:
+            d = get("precipitation,wind_speed_250hPa,wind_direction_250hPa")
+        except urllib.error.HTTPError as e:
+            if e.code != 400:
+                raise
+            d = get("precipitation")         # upper-air wind refused here: keep the rain check working
         cur, hr = d["current"], d.get("hourly", {})
         now = self.now()
         # hourly values are the total for the hour *ending* at that time; keep the finished hours
         hours = [(t, p or 0.0) for t, p in zip(hr.get("time", []), hr.get("precipitation", []))
                  if t <= now + 300 and t > now - PAST_H * 3600 - 300]
         wet_hours = [t for t, p in hours if p >= RAIN_HOUR_MM]
+        jet = [(t, v, dr) for t, v, dr in zip(hr.get("time", []), hr.get("wind_speed_250hPa", []),
+                                              hr.get("wind_direction_250hPa", [])) if v is not None]
+        jet_now = min(jet, key=lambda x: abs(x[0] - now), default=None)
+        ahead = [v for t, v, _ in jet if now - 1800 <= t <= now + JET_AHEAD_H * 3600]
         with self.lock:
             self.data = {"t_obs": cur.get("time"), "code": cur.get("weather_code"),
                          "precip_mm": cur.get("precipitation"), "snow_cm": cur.get("snowfall"),
@@ -110,8 +154,26 @@ class Weather:
                          "wind_dir": cur.get("wind_direction_10m"),
                          "past_mm": round(sum(p for _, p in hours), 2),
                          "last_wet_t": max(wet_hours) if wet_hours else None,
+                         "jet_kmh": jet_now[1] if jet_now else None, "jet_dir": jet_now[2] if jet_now else None,
+                         "jet_max_kmh": max(ahead) if ahead else None,
                          "lat": lat, "lon": lon}
             self.fetched, self.error = now, None
+
+    def _fetch_aq(self):
+        s = self.site()
+        if not s:
+            return
+        q = urllib.parse.urlencode({
+            "latitude": round(s[0], 2), "longitude": round(s[1], 2),
+            "current": "us_aqi,pm2_5,pm10,aerosol_optical_depth,dust",
+            "timezone": "GMT", "timeformat": "unixtime"})
+        req = urllib.request.Request(f"{AQ_URL}?{q}", headers={"User-Agent": "sqm-meter"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            cur = json.load(r)["current"]
+        with self.lock:
+            self.aq = {"aqi": cur.get("us_aqi"), "pm2_5": cur.get("pm2_5"), "pm10": cur.get("pm10"),
+                       "aod": cur.get("aerosol_optical_depth"), "dust": cur.get("dust")}
+            self.aq_fetched, self.aq_error = self.now(), None
 
     def view(self):
         """What the rest of the app uses. 'known' is False when the answer is missing or too old."""
@@ -119,9 +181,16 @@ class Weather:
             return {"enabled": False, "known": False}
         with self.lock:
             d, err, fetched = self.data, self.error, self.fetched
+            aq, aq_err, aq_t = self.aq, self.aq_error, self.aq_fetched
         now = self.now()
+        kn = lambda v: None if v is None else round(v / KMH_PER_KN)
+        air = ({"known": now - aq_t <= MAX_AGE_S, "age_s": round(now - aq_t), "error": aq_err,
+                "us_aqi": aq["aqi"], "aqi_rating": aqi_rating(aq["aqi"]),
+                "pm2_5": aq["pm2_5"], "pm10": aq["pm10"], "dust": aq["dust"],
+                "aod": aq["aod"], "aod_rating": aod_rating(aq["aod"])}
+               if aq else {"known": False, "error": aq_err or "waiting for the first lookup"})
         if not d:
-            return {"enabled": True, "known": False, "error": err or "waiting for the first lookup"}
+            return {"enabled": True, "known": False, "error": err or "waiting for the first lookup", "air": air}
         age = now - fetched
         code = d["code"]
         p = d["precip_mm"] or 0.0
@@ -137,4 +206,8 @@ class Weather:
                 "hours_since_rain": None if raining else (round(since, 1) if since is not None else None),
                 "cloud_cover": d["cloud_cover"],
                 "wind_kmh": d.get("wind_kmh"), "wind_gust_kmh": d.get("gust_kmh"),
-                "wind_dir_deg": d.get("wind_dir"), "wind_from": compass(d.get("wind_dir"))}
+                "wind_dir_deg": d.get("wind_dir"), "wind_from": compass(d.get("wind_dir")),
+                "jet_kn": kn(d.get("jet_kmh")), "jet_from": compass(d.get("jet_dir")),
+                "jet_max_12h_kn": kn(d.get("jet_max_kmh")),
+                "jet_seeing": jet_rating(kn(d.get("jet_kmh"))),
+                "air": air}

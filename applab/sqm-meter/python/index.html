@@ -219,6 +219,9 @@
         <dt class="wx" hidden title="From Open-Meteo for this location, checked once an hour">Weather nearby</dt><dd class="wx" id="wxNow" hidden>–</dd>
         <dt class="wx" hidden title="Total cloud cover from Open-Meteo, checked once an hour">Cloud cover nearby</dt><dd class="wx" id="wxCloud" hidden>–</dd>
         <dt class="wx" hidden title="Wind at 10 m from Open-Meteo, checked once an hour; direction is where it blows from">Wind nearby</dt><dd class="wx" id="wxWind" hidden>–</dd>
+        <dt class="wx" hidden title="Wind at 250 hPa, about 10 km up. Strong winds aloft mean turbulent air and poor seeing: under 40 kt usually good, 40–80 fair, over 80 poor. A rough guide, not a seeing forecast">Jet stream</dt><dd class="wx" id="wxJet" hidden>–</dd>
+        <dt class="wx" hidden title="US AQI and fine particles (PM2.5) from Open-Meteo's air-quality service">Air quality</dt><dd class="wx" id="wxAqi" hidden>–</dd>
+        <dt class="wx" hidden title="Aerosol optical depth at 550 nm: haze, smoke and dust that dim the stars. Under 0.1 excellent, 0.1–0.2 good, 0.2–0.4 hazy, over 0.4 very hazy">Transparency (aerosols)</dt><dd class="wx" id="wxAod" hidden>–</dd>
         <dt class="baro" hidden title="Measured at the meter: what APCC and ASCOM want">Station pressure</dt><dd class="baro" id="pStation" hidden>–</dd>
         <dt class="baro" hidden title="Reduced to sea level with the GPS altitude, like a weather report">Sea-level pressure</dt><dd class="baro" id="pSea" hidden>–</dd>
         <dt class="baro" hidden title="Change over the last 3 hours">Pressure trend</dt><dd class="baro" id="pTrend" hidden>–</dd>
@@ -626,6 +629,16 @@ async function refresh() {
       : w.wind_kmh < 3 ? "calm"
       : `${spd(w.wind_kmh)}${w.wind_from ? " from " + w.wind_from : ""}` +
         (w.wind_gust_kmh != null && w.wind_gust_kmh >= w.wind_kmh + 8 ? `, gusts ${spd(w.wind_gust_kmh)}` : "");
+    $("wxJet").textContent = !w.enabled || !wk || w.jet_kn == null ? "–"
+      : `${w.jet_kn} kt${w.jet_from ? " " + w.jet_from : ""}` +
+        (w.jet_max_12h_kn != null && w.jet_max_12h_kn >= w.jet_kn + 15 ? ` · max ${w.jet_max_12h_kn} in 12 h` : "") +
+        ` · ${w.jet_seeing} seeing`;
+    const a = w.air || {}, ak = w.enabled && a.known;
+    $("wxAqi").textContent = !w.enabled ? "–" : !ak ? (a.error && a.error !== "waiting for the first lookup" ? "unavailable" : "checking…")
+      : [a.us_aqi != null ? `AQI ${Math.round(a.us_aqi)} (${a.aqi_rating})` : null,
+         a.pm2_5 != null ? `PM2.5 ${a.pm2_5.toFixed(1)} µg/m³` : null].filter(Boolean).join(" · ") || "–";
+    $("wxAod").textContent = !ak || a.aod == null ? "–" : `AOD ${a.aod.toFixed(2)} · ${a.aod_rating}` +
+      (a.dust != null && a.dust >= 20 ? ` · dust ${Math.round(a.dust)} µg/m³` : "");
     const wxBox = $("wxOn");
     if (wxBox && document.activeElement !== wxBox) wxBox.checked = w.enabled !== false;
     const b = d.pressure || {}, us = TU() === "°F";      // inches of mercury with °F, hPa with °C

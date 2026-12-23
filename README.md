@@ -553,9 +553,22 @@ last 6 hours. Then:
 - It checks again straight away when the location changes. With no answer for 2½ hours (no
   internet, service down) it falls back to the dew wording.
 
+The same hourly lookup also fills three rows for observing:
+
+| Row | What it is | Rough guide |
+|---|---|---|
+| **Jet stream** | Wind at 250 hPa (about 10 km up), now and the highest in the next 12 h | under 40 kt good seeing, 40–80 fair, over 80 poor |
+| **Air quality** | US AQI and PM2.5, from Open-Meteo's [air-quality service](https://open-meteo.com/en/docs/air-quality-api) (CAMS) | AQI 0–50 good, 51–100 moderate, over 100 unhealthy for sensitive groups and worse |
+| **Transparency (aerosols)** | Aerosol optical depth at 550 nm: haze, smoke and dust between you and the stars | under 0.1 excellent, 0.1–0.2 good, 0.2–0.4 hazy, over 0.4 very hazy |
+
+Strong winds aloft are a rule of thumb for poor seeing, not a seeing forecast; local and
+low-level turbulence matter too. At night Siri's sky sentence mentions a strong jet stream or
+high aerosols when they'd affect the view, and the weather sentence mentions air quality when the
+AQI is over 100.
+
 Open-Meteo blends weather models with recent observations (radar-based nowcasts in North
 America), so it can miss a brief local shower. The location is rounded to 0.01° (about 1 km)
-before it's sent. Turn the lookup off with the **Check nearby weather online** box on the
+before it's sent to either service. Turn the lookup off with the **Check nearby weather online** box on the
 Location and time card, or:
 
 ```bash
