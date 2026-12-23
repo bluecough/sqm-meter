@@ -12,7 +12,9 @@ TCP**.
 two years of simulated readings at a sample location. Buttons that would change the board show a
 notice instead. (The page is served by GitHub Pages from [`docs/demo/`](docs/demo/).)
 
-Renders of the enclosure CAD are in [`docs/images/`](docs/images/).
+![Render of the 3D-printed meter: PETG body, black FOV tube and window cap, orange TPU rain boots](docs/images/case_hero.png)
+
+More renders of the enclosure CAD are in [`docs/images/`](docs/images/).
 
 ## Repository layout
 
