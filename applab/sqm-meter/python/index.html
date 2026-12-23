@@ -139,6 +139,14 @@
   .logs td .row { justify-content: flex-end; gap: 6px; }
   .logs .now { color: var(--good); font-size: 12px; margin-left: 6px; }
   #preview { font-size: 13px; color: var(--dim); margin-top: 8px; }
+  .foldbtn { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; color: inherit;
+             font: inherit; letter-spacing: inherit; text-transform: inherit; }
+  .foldbtn::before { content: "▾"; display: inline-block; transition: transform .15s; }
+  .foldbtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  .card.fold.collapsed .foldbtn::before { transform: rotate(-90deg); }
+  .card.fold.collapsed > :not(h2) { display: none; }
+  .card.fold.collapsed h2 { margin: 0; }
+  .card.fold.collapsed h2 select { display: none; }
   .foot { max-width: 1100px; margin: 0 auto; padding: 0 16px 28px; }
   .foot p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--dim); }
   .foot b { font-weight: 600; }
@@ -396,8 +404,8 @@
       <a id="smAstro" target="_blank" rel="noopener" title="Astrospheric's astronomy forecast (North America)">open in Astrospheric ↗</a></p>
   </section>
 
-  <section class="card">
-    <h2>Calibration</h2>
+  <section class="card fold" id="calCard" data-fold="cal">
+    <h2><button type="button" class="foldbtn" aria-expanded="true" aria-controls="calCard">Calibration</button></h2>
     <div class="kv" style="margin:0 0 14px;max-width:420px">
       <dt>Applied offset</dt><dd id="cOffset">–</dd>
       <dt>Mode</dt><dd id="cMode">–</dd>
@@ -443,8 +451,8 @@
     </table></div>
     <div class="row" style="margin-top:12px"><button class="danger" id="reset">Reset calibration</button></div>
   </section>
-  <section class="card logs">
-    <h2>Log files
+  <section class="card logs fold" id="logCard" data-fold="logs">
+    <h2><button type="button" class="foldbtn" aria-expanded="true" aria-controls="logCard">Log files</button>
       <span class="row"><span id="logTotal" class="tag">–</span>
         <select id="logShow" aria-label="Log files per page"><option value="5" selected>5 per page</option>
           <option value="50">50 per page</option><option value="0">All</option></select></span></h2>
@@ -1723,6 +1731,15 @@ function updateSel() {
   $("delSel").disabled = !n;
   $("delSel").textContent = n ? `Delete selected (${n})` : "Delete selected";
 }
+
+// collapsible cards (Calibration, Log files): click the title; remembered on this device
+document.querySelectorAll(".card.fold").forEach(card => {
+  const btn = card.querySelector(".foldbtn"), key = "fold-" + card.dataset.fold;
+  const set = closed => { card.classList.toggle("collapsed", closed); btn.setAttribute("aria-expanded", String(!closed)); };
+  try { set(localStorage.getItem(key) === "1"); } catch (e) {}
+  btn.onclick = () => { const closed = !card.classList.contains("collapsed"); set(closed);
+    try { localStorage.setItem(key, closed ? "1" : "0"); } catch (e) {} };
+});
 
 let logPage = 0;                            // 0 = newest files
 async function loadLogs() {
