@@ -162,7 +162,17 @@
   .legend i.dash { width: 14px; height: 0; border-radius: 0; border-top: 2px dashed; vertical-align: 3px; }
   .legend i.bar { border-radius: 2px; background: var(--dim); opacity: .35; }
   .legend i.band { border-radius: 2px; width: 14px; }
-  .legend i.tw { background: var(--dim); opacity: .16; } .legend i.dy { background: var(--dim); opacity: .36; } .legend i.mo { background: var(--chart2); opacity: .16; }
+  .legend i.sk-day { background: rgba(169,196,230,.45); } .legend i.sk-civil { background: rgba(111,139,181,.32); }
+  .legend i.sk-nautical { background: rgba(67,86,124,.26); } .legend i.sk-astronomical { background: rgba(38,47,73,.25); }
+  body.night .legend i.sk-day { background: rgba(163,34,27,.45); } body.night .legend i.sk-civil { background: rgba(110,21,16,.55); }
+  body.night .legend i.sk-nautical { background: rgba(71,13,9,.65); } body.night .legend i.sk-astronomical { background: rgba(38,6,4,.8); }
+  .legend i.tb { border-radius: 2px; width: 14px; } .legend i.tb.day { background: #a9c4e6; } .legend i.tb.civil { background: #6f8bb5; }
+  .legend i.tb.nautical { background: #43567c; } .legend i.tb.astronomical { background: #262f49; } .legend i.tb.dark { background: #070910; }
+  .legend i.tb.moon { background: color-mix(in srgb, var(--chart2) 70%, transparent); height: 5px; vertical-align: 1px; }
+  body.night .legend i.tb.day { background: #a3221b; } body.night .legend i.tb.civil { background: #6e1510; }
+  body.night .legend i.tb.nautical { background: #470d09; } body.night .legend i.tb.astronomical { background: #260604; }
+  body.night .legend i.tb.dark { background: #000; outline: 1px solid var(--line); } body.night .legend i.tb.moon { background: #ff3b30; }
+  .legend i.band.sk-day, .legend i.band.sk-civil, .legend i.band.sk-nautical, .legend i.band.sk-astronomical { outline: 1px solid var(--line); outline-offset: -1px; } .legend i.mo { background: var(--chart2); opacity: .16; }
   .lt form { margin-top: 10px; } .lt label { color: var(--dim); font-size: 13px; display: flex; gap: 6px; align-items: center; }
   .lt details { margin-top: 8px; font-size: 13px; color: var(--dim); } .lt summary { cursor: pointer; }
   .lt .hint, .tn .hint { color: var(--dim); font-size: 12px; margin: 10px 0 0; }
@@ -360,6 +370,11 @@
       <div id="tnNext" class="tnnext">–</div>
       <div class="tnbar" id="tnBar" aria-hidden="true"></div>
       <div class="tnaxis" id="tnAxis" aria-hidden="true"></div>
+      <div class="legend" style="margin-bottom:6px">
+        <span><i class="tb day"></i>daylight</span><span><i class="tb civil"></i>civil</span>
+        <span><i class="tb nautical"></i>nautical</span><span><i class="tb astronomical"></i>astronomical twilight</span>
+        <span><i class="tb dark"></i>dark</span><span><i class="tb moon"></i>Moon up</span>
+      </div>
       <dl class="kv" id="tnKv"></dl>
       <p class="hint" id="tnHint">Twilight ends when the Sun is 6° (civil), 12° (nautical) and 18°
         (astronomical) below the horizon.</p>
@@ -431,8 +446,10 @@
     <div class="legend">
       <span><i style="background:var(--chart)"></i>mag/arcsec²</span>
       <span><i style="background:var(--chart2)"></i>temperature <span class="tu">°F</span> (right)</span>
-      <span><i class="band dy"></i>daylight</span>
-      <span><i class="band tw"></i>twilight</span>
+      <span><i class="band sk-day"></i>daylight</span>
+      <span><i class="band sk-civil"></i>civil</span>
+      <span><i class="band sk-nautical"></i>nautical</span>
+      <span><i class="band sk-astronomical"></i>astronomical twilight</span>
       <span><i class="band mo"></i>Moon up</span>
     </div>
     <div class="pair">
@@ -459,8 +476,10 @@
       <span><i style="background:var(--chart2)"></i>Sun</span>
       <span><i style="background:var(--chart)"></i>Moon</span>
       <span><i class="dash" style="border-color:var(--dim)"></i>horizon and −18° (astronomical darkness)</span>
-      <span><i class="band dy"></i>daylight</span>
-      <span><i class="band tw"></i>twilight</span>
+      <span><i class="band sk-day"></i>daylight</span>
+      <span><i class="band sk-civil"></i>civil</span>
+      <span><i class="band sk-nautical"></i>nautical</span>
+      <span><i class="band sk-astronomical"></i>astronomical twilight</span>
     </div>
     <p class="hint" id="smHint" style="font-size:12px;color:var(--dim);margin:8px 0 0">Height above the horizon, in degrees, for the night picked under Trends, local noon to noon.</p>
     <p style="font-size:13px;margin:8px 0 0" id="smAstroRow" hidden>Cloud, seeing and transparency forecast for this location:
@@ -1655,13 +1674,25 @@ function markNight() {
   for (const tr of $("tTable").tBodies[0].rows) tr.classList.toggle("on", tr.dataset.night === $("tNight").value);
 }
 
-// background shading from the Sun's altitude: stronger for daylight, lighter for twilight (Sun 0.8°-18° down)
-function skyBands(pts, end) {
-  const out = [], kind = v => v > -0.833 ? "day" : v >= -18 ? "tw" : null, shade = { day: 0.36, tw: 0.16 };
-  let cur = null, a = null;
-  pts.forEach(([t, v], i) => { const k = kind(v);
-    if (k !== cur) { if (cur) out.push([a, t, alpha(cssv("--dim"), shade[cur])]); cur = k; a = t; } });
-  if (cur) out.push([a, end, alpha(cssv("--dim"), shade[cur])]);
+// background shading from the Sun's altitude, in the Tonight bar's sky colours: daylight, then civil,
+// nautical and astronomical twilight getting darker; astronomical darkness is left unshaded
+const SKY = {   // [colour, alpha] for normal and red night mode: the Tonight bar's colours, see-through
+  day: [["#a9c4e6", 0.45], ["#a3221b", 0.45]], civil: [["#6f8bb5", 0.32], ["#6e1510", 0.55]],
+  nautical: [["#43567c", 0.26], ["#470d09", 0.65]], astronomical: [["#262f49", 0.25], ["#260604", 0.8]] };
+const skyKind = v => v == null ? null : v > -0.833 ? "day" : v > -6 ? "civil" : v > -12 ? "nautical" : v >= -18 ? "astronomical" : null;
+function skyBands(pts, end, gap = Infinity) {   // pts: [t, sun altitude] in time order
+  const out = [], night = document.body.classList.contains("night");
+  const fill = k => alpha(...SKY[k][night ? 1 : 0]);
+  let cur = null, a = null, prev = null;
+  for (const [t, v] of pts) {
+    const k = skyKind(v), broke = prev != null && t - prev > gap;
+    if (k !== cur || broke) {
+      if (cur) out.push([a, broke ? prev : t, fill(cur)]);
+      cur = k; a = t;
+    }
+    prev = t;
+  }
+  if (cur) out.push([a, end ?? prev, fill(cur)]);
   return out;
 }
 function drawSunMoon() {
@@ -1698,8 +1729,7 @@ function drawSunMoon() {
 function drawNight() {
   const d = nData, R = d ? d.rows : [];
   const x0 = R.length ? R[0].t : 0, x1 = R.length ? Math.max(R[R.length - 1].t, x0 + 60) : 1;
-  const bands = [...runs(R, r => r.sun_alt != null && r.sun_alt > -0.833).map(b => [...b, alpha(cssv("--dim"), 0.36)]),
-                 ...runs(R, r => r.sun_alt != null && r.sun_alt >= -18 && r.sun_alt <= -0.833).map(b => [...b, alpha(cssv("--dim"), 0.16)]),
+  const bands = [...skyBands(R.map(r => [r.t, r.sun_alt]), R.length ? R[R.length - 1].t + 30 : null, 90),
                  ...runs(R, r => r.moon_alt != null && r.moon_alt > 0).map(b => [...b, alpha(cssv("--chart2"), 0.16)])];
   const items = R.map(r => ({ x: r.t, r }));
   plot($("nSqm"), {
@@ -1973,7 +2003,7 @@ function drawTonight() {
   kv.innerHTML = html;
   $("tnHint").textContent = `Night of ${d.night}, local noon to noon, at the ${d.site_source === "gps" ? "GPS position" :
     d.site_source === "zip" ? "ZIP / postcode location" : d.site_source === "manual" ? "entered location" : "last GPS position"}. ` +
-    "Twilight ends when the Sun is 6° (civil), 12° (nautical) and 18° (astronomical) below the horizon. The bar runs noon to noon: lighter is a brighter sky, the stripe under it is the Moon above the horizon, the line is now.";
+    "Twilight ends when the Sun is 6° (civil), 12° (nautical) and 18° (astronomical) below the horizon. The bar runs noon to noon in the same sky colours as the Night of and Sun and Moon charts; the stripe under it is the Moon above the horizon, the line is now.";
 }
 async function loadTonight() {
   try { tnData = await api("/api/tonight"); } catch (e) { tnData = { ok: false, error: e.message }; }
