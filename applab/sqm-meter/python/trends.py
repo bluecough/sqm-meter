@@ -185,7 +185,7 @@ def read_rows(path, to_mpsas):
                         "temp_c": _f(row.get("temp_c")), "rh": _f(row.get("rh")),
                         "lat": _f(row.get("gps_lat")), "lon": _f(row.get("gps_lon")),
                         "alt": _f(row.get("gps_alt_m")), "sats": _f(row.get("gps_sats")),
-                        "hdop": _f(row.get("gps_hdop"))}
+                        "hdop": _f(row.get("gps_hdop")), "p": _f(row.get("pressure_hpa"))}
     # one row per minute, in time order: if the clock was ever misread the same minute can
     # appear twice or out of order; the row written last is the one kept
     return [out[k] for k in sorted(out)]
@@ -252,6 +252,8 @@ def summarize(night, path, to_mpsas, fallback_site):
     tc = [r["temp_c"] for r in (dark or rows) if r["temp_c"] is not None]
     ta = [r["temp_c"] for r in rows if r["temp_c"] is not None]       # the whole noon-to-noon day
     rh = [r["rh"] for r in (dark or rows) if r["rh"] is not None]
+    ra = [r["rh"] for r in rows if r["rh"] is not None]               # the whole day, for History
+    pa = [r["p"] for r in rows if r.get("p") is not None]
     # Moon at local midnight of this night (solar time when we know the longitude)
     y, mo, da = map(int, night.split("-"))
     midnight = datetime(y, mo, da, tzinfo=timezone.utc).timestamp() + 86400
@@ -268,6 +270,10 @@ def summarize(night, path, to_mpsas, fallback_site):
             "temp_min_c": _r(min(ta), 2) if ta else None, "temp_max_c": _r(max(ta), 2) if ta else None,
             "temp_mean_c": _r(statistics.fmean(ta), 2) if ta else None,
             "rh": _r(statistics.fmean(rh), 1) if rh else None,
+            "rh_min": _r(min(ra), 1) if ra else None, "rh_max": _r(max(ra), 1) if ra else None,
+            "rh_mean": _r(statistics.fmean(ra), 1) if ra else None,
+            "p_min_hpa": _r(min(pa), 2) if pa else None, "p_max_hpa": _r(max(pa), 2) if pa else None,
+            "p_mean_hpa": _r(statistics.fmean(pa), 2) if pa else None,
             "gps": gps_stats(rows)}
 
 def series(path, to_mpsas, fallback_site):

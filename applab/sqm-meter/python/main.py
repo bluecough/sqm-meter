@@ -99,7 +99,7 @@ sqm_hist = deque(maxlen=20000)       # raw readings (t, raw_norm, counts, sample
 chart_hist = deque(maxlen=72 * 60 + 60)   # one point per minute (t, mean raw_norm), for the chart
 env_hist = deque(maxlen=72 * 60 + 60)     # one point per minute (t, temp_c, rh), for the chart
 acc = {"m": None}                    # readings of the minute being averaged
-baro_hist = deque(maxlen=4 * 60)     # one point per minute (t, station hPa), for the 3 h tendency
+baro_hist = deque(maxlen=72 * 60 + 60)   # one point per minute (t, station hPa): chart and 3 h tendency
 
 
 # ---------------------------------------------------------------- settings + log files
@@ -531,7 +531,7 @@ def seed_history():
                         continue
                     rn, tc, rh = _num(row.get("raw_norm")), _num(row.get("temp_c")), _num(row.get("rh"))
                     ph = _num(row.get("pressure_hpa"))
-                    if ph is not None and t > wallclock() - 4 * 3600:
+                    if ph is not None:
                         bp[t] = ph
                     if rn is not None:
                         sq[t] = rn
@@ -966,12 +966,19 @@ def view_history(hours):
     if acc.get("m") is not None and acc["ne"]:
         erows.append((acc["m"] * 60 + 30, acc["tc"] / acc["ne"], acc["rh"] / acc["ne"]))
     envp = [{"t": round(t), "temp_c": round(tc, 2), "rh": round(h, 1)} for t, tc, h in erows if t >= since]
-    return {"hours": hours, "sqm": pts, "environment": envp}
+    prows = list(baro_hist)
+    if acc.get("m") is not None and acc.get("np"):
+        prows.append((acc["m"] * 60 + 30, acc["pp"] / acc["np"]))
+    alt = settings.get("altitude_m")
+    temps.update({round(t / 60): tc for t, tc, _ in erows[-1:]})
+    pres = [{"t": round(t), "hpa": round(p, 2),
+             "slp": r(sea_level_hpa(p, temps.get(round(t / 60)), alt), 2)} for t, p in prows if t >= since]
+    return {"hours": hours, "sqm": pts, "environment": envp, "pressure": pres}
 
 
 # ---------------------------------------------------------------- trends (from the nightly files)
 TREND_CACHE = os.path.join(LOG_DIR, ".trends_cache.json")
-TREND_VERSION = 3                    # bump when the summary gains fields, so old cache entries are redone
+TREND_VERSION = 4                    # bump when the summary gains fields, so old cache entries are redone
 trend_lock = threading.Lock()        # file reading happens outside the main lock
 try:
     with open(TREND_CACHE) as f:
@@ -1030,6 +1037,10 @@ def view_trends(nights):
             except OSError:
                 pass
     out.sort(key=lambda x: x["night"])
+    alt = settings.get("altitude_m")              # sea-level pressure with today's GPS altitude
+    out = [dict(n, **{k.replace("p_", "slp_"): r(sea_level_hpa(n[k], n.get("temp_mean_c"), alt), 2)
+                      for k in ("p_min_hpa", "p_max_hpa", "p_mean_hpa") if n.get(k) is not None})
+           for n in out]
     return {"nights": out, "calibration": {"zero_point": c[0], "offset": c[1], "dark_model": c[2]},
             "dark_sun_alt": trends.DARK_SUN_ALT, "ephemeris": trends.backend()}
 

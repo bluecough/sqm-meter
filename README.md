@@ -206,7 +206,8 @@ reprint is needed.
 
 With it fitted you get station pressure (as measured at the meter) and sea-level pressure
 (reduced with the GPS altitude, like a weather report) on the Environment card, a 3-hour
-rising/steady/falling trend, a `pressure_hpa` column in the logs, Pressure in the ASCOM Alpaca
+rising/steady/falling trend, pressure on the History chart beside humidity, a `pressure_hpa`
+column in the logs, Pressure in the ASCOM Alpaca
 ObservingConditions device (station pressure, as ASCOM specifies), and the barometer in Siri's
 weather sentence. Without one, ASCOM reports Pressure as not implemented, as before.
 
@@ -481,7 +482,10 @@ roughly 250 KB per day. Temperature and humidity are logged every minute even in
 when the light sensor is saturated. The History chart (up to 72 h) is rebuilt from these files
 when the app starts, so a reboot doesn't clear it. Its 6, 12 and 24 month views show one point
 per night from the same files: the day's temperature range (low to high, noon to noon) with
-its mean, and the sky brightness with the Moon down. The first long view after installing
+its mean, and the sky brightness with the Moon down. A second chart under it plots humidity
+and, once a BMP388 is fitted, pressure (sea level when the GPS altitude is known, station
+pressure otherwise; inHg with °F, hPa with °C): every minute in the hour views, a daily low–high
+band with the mean in the month views. The first long view after installing
 reads every file once (up to a minute on the board for two years); after that it's cached.
 
 Manage them in the **Log files** section of the web page:
