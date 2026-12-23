@@ -53,19 +53,48 @@ def app_state():
 PROC_WIRELESS = os.environ.get("SQM_PROC_WIRELESS", "/proc/net/wireless")
 _wifi = {"t": 0.0, "v": None}
 
+def _wifi_iface():
+    """The connected Wi-Fi interface, from NetworkManager (e.g. wlan0)."""
+    try:
+        rc, out = sh(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "dev"], 10)
+        for line in out.splitlines():
+            f = line.split(":")
+            if len(f) >= 3 and f[1] == "wifi" and f[2].startswith("connected"):
+                return f[0]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+def _signal_dbm(iface):
+    """Signal level in dBm. Some Wi-Fi drivers leave /proc/net/wireless empty, so try the kernel's
+    nl80211 view (iw) and then the supplicant (wpa_cli) too. Returns (dbm, source) or (None, None)."""
+    try:
+        for line in open(PROC_WIRELESS).read().splitlines()[2:]:
+            name, rest = line.split(":", 1)
+            f = rest.split()
+            dbm = float(f[2].rstrip("."))
+            if (not iface or name.strip() == iface) and -120 < dbm < 0:
+                return dbm, "proc"
+    except (OSError, ValueError, IndexError):
+        pass
+    if iface:
+        for cmd, pat in ((["iw", "dev", iface, "link"], r"signal:\s*(-?\d+(?:\.\d+)?)\s*dBm"),
+                         (["iw", "dev", iface, "station", "dump"], r"signal(?: avg)?:\s*(-?\d+)"),
+                         (["wpa_cli", "-i", iface, "signal_poll"], r"RSSI=(-?\d+)")):
+            try:
+                rc, out = sh(cmd, 5)
+                m = re.search(pat, out)
+                if rc == 0 and m and -120 < float(m.group(1)) < 0:
+                    return float(m.group(1)), cmd[0]
+            except (OSError, ValueError, subprocess.SubprocessError):
+                continue
+    return None, None
+
 def wifi():
-    """Signal level from the kernel, network name and rate from NetworkManager (cached 5 s)."""
+    """Network, percent, band and rate from NetworkManager; dBm from the kernel (cached 5 s)."""
     if time.time() - _wifi["t"] < 5 and _wifi["v"] is not None:
         return _wifi["v"]
     v = {"connected": False}
-    try:
-        for line in open(PROC_WIRELESS).read().splitlines()[2:]:
-            iface, rest = line.split(":", 1)
-            f = rest.split()
-            v.update(iface=iface.strip(), quality=float(f[1].rstrip(".")), dbm=float(f[2].rstrip(".")))
-            break
-    except (OSError, ValueError, IndexError):
-        pass
     try:
         rc, out = sh(["nmcli", "-t", "-f", "ACTIVE,SSID,SIGNAL,FREQ,RATE", "dev", "wifi", "list", "--rescan", "no"], 10)
         for line in out.splitlines():
@@ -76,9 +105,13 @@ def wifi():
                 break
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
-    if "dbm" in v and v["dbm"] < 0:
-        v["connected"] = True
-        v.setdefault("percent", max(0, min(100, int(2 * (v["dbm"] + 100)))))
+    iface = _wifi_iface()
+    dbm, src = _signal_dbm(iface)
+    if iface:
+        v["iface"] = iface
+    if dbm is not None:
+        v.update(connected=True, dbm=dbm, dbm_source=src)
+        v.setdefault("percent", max(0, min(100, int(2 * (dbm + 100)))))
     _wifi.update(t=time.time(), v=v)
     return v
 
