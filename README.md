@@ -21,6 +21,8 @@ simulated readings at a sample location; the buttons that would change the board
 instead. With GitHub Pages turned on for the `docs` folder it opens at
 `https://bluecough.github.io/sqm-meter/demo/`.
 
+![The dashboard on simulated data at a sample location: sky brightness, light sensor, environment with nearby weather, GPS, location and time, tonight's twilight and Moon, and 24 hours of history](docs/images/dashboard.png)
+
 ## Repository layout
 
 ```

@@ -647,7 +647,9 @@ async function refresh() {
     $("pStation").textContent = b.ok ? pr(b.station_hpa, b.station_inhg, 2) : "not detected";
     $("pSea").textContent = b.sea_level_hpa == null ? (b.ok ? "needs a GPS altitude" : "–") : pr(b.sea_level_hpa, b.sea_level_inhg, 2);
     $("pTrend").textContent = b.tendency == null ? (b.ok ? "after 3 hours of readings" : "–")
-      : `${b.tendency}, ${b.tendency_3h_hpa > 0 ? "+" : ""}${us ? (b.tendency_3h_hpa * 0.02953).toFixed(2) + " inHg" : b.tendency_3h_hpa.toFixed(1) + " hPa"} in 3 h`;
+      : (() => { const v = us ? b.tendency_3h_hpa * 0.02953 : b.tendency_3h_hpa, dp = us ? 2 : 1;
+                 const t = v.toFixed(dp), z = +t === 0;           // no "-0.00"
+                 return `${b.tendency}, ${z ? (0).toFixed(dp) : (v > 0 ? "+" : "") + t} ${us ? "inHg" : "hPa"} in 3 h`; })();
 
 
     const g = d.gps || {};
