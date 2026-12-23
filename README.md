@@ -529,8 +529,8 @@ curl http://<board-ip>:5001/api/time
 
 ## Rain or dew
 
-The humidity sensor can't tell dew from rain: either way the air is close to saturated. So every
-10 minutes the board asks [Open-Meteo](https://open-meteo.com) (free, no account or key) for the
+The humidity sensor can't tell dew from rain: either way the air is close to saturated. So once an
+hour the board asks [Open-Meteo](https://open-meteo.com) (free, no account or key) for the
 weather at its location: the current weather, cloud cover, and how much rain fell in the last 6
 hours. Then:
 
@@ -540,7 +540,8 @@ hours. Then:
 - Siri and the MCP `say` tool say "Open-Meteo reports light rain nearby, so expect wet optics"
   or "It rained about 2 hours ago, so things are still wet from the rain" in place of "Dew is
   likely". At night the sky sentence warns that a wet window makes the reading unreliable.
-- With no answer for 45 minutes (no internet, service down) it falls back to the dew wording.
+- It checks again straight away when the location changes. With no answer for 2½ hours (no
+  internet, service down) it falls back to the dew wording.
 
 Open-Meteo blends weather models with recent observations (radar-based nowcasts in North
 America), so it can miss a brief local shower. The location is rounded to 0.01° (about 1 km)

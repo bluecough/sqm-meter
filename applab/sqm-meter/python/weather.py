@@ -1,7 +1,7 @@
 """Nearby weather from Open-Meteo (free, no API key), so the meter can tell rain from dew.
 
 The humidity sensor can't tell whether the air is near saturation because dew is forming or
-because it's raining. This asks Open-Meteo every 10 minutes for the current weather and the last
+because it's raining. This asks Open-Meteo once an hour for the current weather and the last
 six hours of precipitation at the meter's location. Open-Meteo blends weather models with recent
 observations (radar-based nowcasts in North America), so it can miss a light local shower, but
 it reliably knows rain that has fallen over the area.
@@ -12,9 +12,9 @@ with POST /api/settings/weather {"enabled": false}.
 import json, threading, time, urllib.error, urllib.parse, urllib.request
 
 URL = "https://api.open-meteo.com/v1/forecast"
-POLL_S = 600              # every 10 minutes
+POLL_S = 3600             # once an hour
 RETRY_S = 120             # after a failure
-MAX_AGE_S = 45 * 60       # older than this and the answer isn't trusted
+MAX_AGE_S = 2.5 * 3600    # older than this (two missed lookups) and the answer isn't trusted
 RAIN_NOW_MM = 0.1         # precipitation in the last 15 minutes that counts as "raining"
 RAIN_HOUR_MM = 0.2        # an hour with at least this much counts as "it rained"
 PAST_H = 6
