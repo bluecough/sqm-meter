@@ -1935,6 +1935,16 @@ function drawTonight() {
   html += row("Astronomical darkness", d.dark.length ? d.dark.map(span).join("<br>") : "none tonight");
   html += row("Dark with the Moon down", d.dark_moonless.length ? d.dark_moonless.map(span).join("<br>") : "none tonight");
   html += row("Moon", `${Math.round(d.moon_illum * 100)}% lit, ${d.moon_waxing ? "waxing" : "waning"}`);
+  const o = d.moon_orbit;
+  if (o) {
+    const dist = km => UNIT === "C" ? `${km.toLocaleString()} km` : `${Math.round(km / 1.609344).toLocaleString()} mi`;
+    const when = t => `${new Date(t * 1000).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })} ${fmtClock(t)}`;
+    html += row("Moon distance", `${dist(o.distance_km)} · ${o.angular_diameter_arcmin.toFixed(1)}′ wide`);
+    if (o.next_perigee) html += row("Next perigee (closest)", `${when(o.next_perigee.t)} · ${dist(o.next_perigee.km)}`);
+    if (o.next_apogee) html += row("Next apogee (farthest)", `${when(o.next_apogee.t)} · ${dist(o.next_apogee.km)}`);
+    if (o.next_full) html += row("Next full Moon", `${when(o.next_full.t)}${o.next_full.supermoon ? " · supermoon" : ""}`);
+    if (o.next_new) html += row("Next new Moon", when(o.next_new.t));
+  }
   kv.innerHTML = html;
   $("tnHint").textContent = `Night of ${d.night}, local noon to noon, at the ${d.site_source === "gps" ? "GPS position" :
     d.site_source === "zip" ? "ZIP / postcode location" : d.site_source === "manual" ? "entered location" : "last GPS position"}. ` +

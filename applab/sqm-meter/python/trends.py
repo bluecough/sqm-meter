@@ -156,6 +156,81 @@ def moon_illum(ts):
     return frac, waxing
 
 
+# ---------------------------------------------------------------- the Moon's distance (perigee / apogee)
+EARTH_R_KM = 6378.14
+MOON_R_KM = 1737.4
+SUPERMOON_KM = 362000        # a full Moon closer than this counts as a "supermoon" (roughly the
+                             # popular definition: within 90% of its closest approach that year)
+
+def _moon_geo(times):
+    """Geocentric Earth-Moon distance (km) and Moon-minus-Sun ecliptic longitude (degrees) for an
+    array of Unix times: DE421 when loaded, else the low-precision formulas (distance from the
+    horizontal parallax, good to a few hundred km)."""
+    import numpy as np
+    t = np.asarray(times, dtype=float)
+    if _sky["ok"]:
+        k = _sky
+        st = _sky_time(t)
+        km = k["earth"].at(st).observe(k["moon"]).distance().km
+        el = k["almanac"].moon_phase(k["eph"], st).degrees
+        return np.atleast_1d(km), np.atleast_1d(el)
+    km, el = [], []
+    for x in t:
+        d = _days(x)
+        lam, _, par = _moon_ecl(d)
+        km.append(EARTH_R_KM / math.sin(par * RAD))
+        el.append((lam - _sun_ecl(d)) % 360)
+    return np.array(km), np.array(el)
+
+def _extrema(t, v, want_min):
+    """Times and values of local minima (or maxima) of a sampled curve, refined with a parabola."""
+    out = []
+    for i in range(1, len(v) - 1):
+        a, b, c = v[i - 1], v[i], v[i + 1]
+        if (b < a and b <= c) if want_min else (b > a and b >= c):
+            den = a - 2 * b + c
+            x = 0.5 * (a - c) / den if den else 0.0            # offset in steps, -0.5..0.5
+            step = t[i + 1] - t[i]
+            out.append((float(t[i] + x * step), float(b - 0.25 * (a - c) * x)))
+    return out
+
+_orbit_cache = {}
+
+def moon_orbit(now):
+    """The Moon's distance now and its next perigee, apogee, full and new Moon (cached per hour)."""
+    key = (int(now // 3600), backend())
+    if key in _orbit_cache:
+        hit = dict(_orbit_cache[key])
+    else:
+        import numpy as np
+        t = np.arange(now - 86400, now + 33 * 86400, 3600.0)       # a lunar month and a bit, hourly
+        km, el = _moon_geo(t)
+        peri = [p for p in _extrema(t, km, True) if p[0] > now]
+        apo = [p for p in _extrema(t, km, False) if p[0] > now]
+        # full Moon where Moon-minus-Sun crosses 180 deg, new Moon where it wraps 360 -> 0
+        full, new = [], []
+        for i in range(len(t) - 1):
+            a, b = el[i], el[i + 1]
+            if a < 180 <= b:
+                full.append(float(t[i] + (180 - a) / (b - a) * 3600))
+            elif b < a - 180:                                      # wrapped past 0
+                bb = b + 360
+                new.append(float(t[i] + (360 - a) / (bb - a) * 3600))
+        full = [x for x in full if x > now]; new = [x for x in new if x > now]
+        nf = full[0] if full else None
+        nf_km = float(np.interp(nf, t, km)) if nf else None
+        hit = {"next_perigee": {"t": round(peri[0][0]), "km": round(peri[0][1])} if peri else None,
+               "next_apogee": {"t": round(apo[0][0]), "km": round(apo[0][1])} if apo else None,
+               "next_full": {"t": round(nf), "km": round(nf_km), "supermoon": nf_km < SUPERMOON_KM} if nf else None,
+               "next_new": {"t": round(new[0])} if new else None}
+        _orbit_cache.clear()
+        _orbit_cache[key] = dict(hit)
+    km_now = float(_moon_geo([now])[0][0])
+    hit.update(distance_km=round(km_now),
+               angular_diameter_arcmin=round(2 * math.degrees(math.asin(MOON_R_KM / km_now)) * 60, 1))
+    return hit
+
+
 def _f(x):
     try:
         return float(x) if x not in (None, "") else None

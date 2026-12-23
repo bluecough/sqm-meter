@@ -704,6 +704,11 @@ def view_tonight():
         tonight_cache[key] = trends.tonight(t0, t1, site[0], site[1], now)
     out = dict(tonight_cache[key])
     out["now"] = trends.tonight(now - 60, now + 60, site[0], site[1], now)["now"]   # cheap: 2 samples
+    try:
+        out["moon_orbit"] = trends.moon_orbit(now)      # distance, next perigee / apogee / full / new
+    except Exception as e:                             # never break the Tonight card over it
+        out["moon_orbit"] = None
+        print(f"sqm-meter: Moon distance failed: {e}", flush=True)
     out.update(night=d.isoformat(), start=round(t0), end=round(t1), site_source=site[2],
                ephemeris=trends.backend())
     return out

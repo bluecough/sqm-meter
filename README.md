@@ -468,6 +468,12 @@ times come from the same JPL ephemeris as Trends, at the GPS position (or the ZI
 location), and show in the viewing device's local time. The web page also tells the board its
 time zone, so Siri speaks the times locally (`what=tonight` above).
 
+Under those it gives the Moon's distance from Earth's centre and how wide it looks, the next
+perigee (closest) and apogee (farthest) with their distances, and the next full and new Moon. A
+full Moon closer than 362,000 km is marked **supermoon** (roughly the popular "within 90% of its
+closest approach" rule); it is about 30% brighter than one at apogee, which shows in moonlit
+sky readings. Distances are in miles with °F and kilometres with °C.
+
 ## Log files
 
 The app writes one CSV per night to `~/ArduinoApps/sqm-meter/python/logs/` on the board, named
