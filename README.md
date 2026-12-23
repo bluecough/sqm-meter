@@ -502,7 +502,7 @@ curl -X POST -H "Content-Type: application/json" -d '{"date":"2026-12-01","dry_r
 
 ## Location and time without GPS
 
-The **Location and time** card on the web page sets the fallbacks used when the GPS has no fix
+The **Backup location and time** card on the web page sets the fallbacks used when the GPS has no fix
 (indoors, antenna unplugged, cold start):
 
 - **Location:** enter a US ZIP code and press **Look up and use**. Your browser looks it up
@@ -564,7 +564,7 @@ AQI is over 100.
 Open-Meteo blends weather models with recent observations (radar-based nowcasts in North
 America), so it can miss a brief local shower. The location is rounded to 0.01° (about 1 km)
 before it's sent to either service. Turn the lookup off with the **Check nearby weather online** box on the
-Location and time card, or:
+Backup location and time card, or:
 
 ```bash
 curl -X POST -H "Content-Type: application/json" -d '{"enabled":false}' http://<board-ip>:5001/api/settings/weather
