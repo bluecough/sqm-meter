@@ -801,8 +801,9 @@ def clear_sky_reference():
     return vals[min(len(vals) - 1, int(round(0.75 * (len(vals) - 1))))]
 
 def _ago(h):
-    return ("within the last hour" if h < 1 else "about an hour ago" if round(h) == 1
-            else f"about {round(h)} hours ago")
+    n = math.floor(h + 0.5)                       # same rounding as the web page
+    return ("within the last hour" if h < 1 else "about an hour ago" if n == 1
+            else f"about {n} hours ago")
 
 def wet_state():
     """('falling', phrase) while it rains or snows nearby, ('recent', phrase) when it rained in the
@@ -913,6 +914,21 @@ def say_weather(metric=False, wet_said=False):
         out += f" Dew is likely: the temperature is only {m:.1f} degrees above the dew point."
     if fog_reported() and wet != "said":
         out += " Fog is reported nearby."
+    w = WX.view()
+    if w.get("known") and w.get("wind_kmh") is not None:
+        k = w["wind_kmh"]
+        conv = (lambda v: v) if metric else (lambda v: v / 1.609344)
+        u = "kilometers per hour" if metric else "miles per hour"
+        if round(conv(k)) < 2:
+            out += " The air is calm."
+        else:
+            name = {"N": "north", "E": "east", "S": "south", "W": "west"}
+            frm = "".join(name[c] for c in w["wind_from"]) if w.get("wind_from") else None
+            frm = frm and frm.replace("northnorth", "north-north").replace("southsouth", "south-south") \
+                .replace("easteast", "east-east").replace("westwest", "west-west")
+            out += f" Wind is {conv(k):.0f} {u}" + (f" from the {frm}" if frm else "")
+            g = w.get("wind_gust_kmh")
+            out += f", gusting to {conv(g):.0f}." if g is not None and conv(g) >= conv(k) + 5 else "."
     b = view_baro()
     if b.get("ok") and b.get("station_hpa") is not None:
         if b.get("sea_level_hpa") is not None:

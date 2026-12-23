@@ -44,6 +44,13 @@ def time_zone(lat, lon):
     return tz
 
 
+_POINTS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
+
+def compass(deg):
+    """Wind direction (degrees the wind blows FROM) as a 16-point compass name."""
+    return None if deg is None else _POINTS[int((deg % 360) / 22.5 + 0.5) % 16]
+
+
 class Weather:
     def __init__(self, site, enabled, now=time.time):
         """site() -> (lat, lon, source) or None; enabled() -> bool; now() -> wall-clock seconds."""
@@ -81,7 +88,9 @@ class Weather:
         lat, lon = round(s[0], 2), round(s[1], 2)
         q = urllib.parse.urlencode({
             "latitude": lat, "longitude": lon,
-            "current": "precipitation,rain,showers,snowfall,weather_code,cloud_cover",
+            "current": "precipitation,rain,showers,snowfall,weather_code,cloud_cover,"
+                       "wind_speed_10m,wind_direction_10m,wind_gusts_10m",
+            "wind_speed_unit": "kmh",
             "hourly": "precipitation", "past_hours": PAST_H, "forecast_hours": 1,
             "timezone": "GMT", "timeformat": "unixtime"})
         req = urllib.request.Request(f"{URL}?{q}", headers={"User-Agent": "sqm-meter"})
@@ -97,6 +106,8 @@ class Weather:
             self.data = {"t_obs": cur.get("time"), "code": cur.get("weather_code"),
                          "precip_mm": cur.get("precipitation"), "snow_cm": cur.get("snowfall"),
                          "cloud_cover": cur.get("cloud_cover"),
+                         "wind_kmh": cur.get("wind_speed_10m"), "gust_kmh": cur.get("wind_gusts_10m"),
+                         "wind_dir": cur.get("wind_direction_10m"),
                          "past_mm": round(sum(p for _, p in hours), 2),
                          "last_wet_t": max(wet_hours) if wet_hours else None,
                          "lat": lat, "lon": lon}
@@ -124,4 +135,6 @@ class Weather:
                 "precip_15min_mm": p, "precip_6h_mm": d["past_mm"],
                 "rained_recently": raining or since is not None,
                 "hours_since_rain": None if raining else (round(since, 1) if since is not None else None),
-                "cloud_cover": d["cloud_cover"]}
+                "cloud_cover": d["cloud_cover"],
+                "wind_kmh": d.get("wind_kmh"), "wind_gust_kmh": d.get("gust_kmh"),
+                "wind_dir_deg": d.get("wind_dir"), "wind_from": compass(d.get("wind_dir"))}

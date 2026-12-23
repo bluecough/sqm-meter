@@ -540,15 +540,16 @@ curl http://<board-ip>:5001/api/time
 
 The humidity sensor can't tell dew from rain: either way the air is close to saturated. So once an
 hour the board asks [Open-Meteo](https://open-meteo.com) (free, no account or key) for the
-weather at its location: the current weather, cloud cover, and how much rain fell in the last 6
-hours. Then:
+weather at its location: the current weather, cloud cover, wind, and how much rain fell in the
+last 6 hours. Then:
 
-- The Environment card shows **Weather nearby** (for example "Light rain · 0.08 in past 6 h ·
-  100% cloud"), and its tag reads **raining**, **snowing** or **wet after rain** in place of
+- The Environment card shows **Weather nearby** (for example "Light rain · 0.08 in past 6 h"),
+  **Cloud cover nearby** and **Wind nearby** (speed at 10 m, the direction it blows from, and
+  gusts when they're well above the average; mph with °F, km/h with °C), and its tag reads **raining**, **snowing** or **wet after rain** in place of
   **dew risk** when that's the reason for the humidity.
 - Siri and the MCP `say` tool say "Open-Meteo reports light rain nearby, so expect wet optics"
   or "It rained about 2 hours ago, so things are still wet from the rain" in place of "Dew is
-  likely". At night the sky sentence warns that a wet window makes the reading unreliable.
+  likely", and the weather sentence ends with the wind. At night the sky sentence warns that a wet window makes the reading unreliable.
 - It checks again straight away when the location changes. With no answer for 2½ hours (no
   internet, service down) it falls back to the dew wording.
 
