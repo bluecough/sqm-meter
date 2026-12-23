@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SQM meter demo</title>
-<meta name="claude:search" content="A working copy of a DIY sky quality meter's web page, filled with two years of simulated readings. It shows live sky brightness, Bortle class, temperature, humidity and GPS, history charts, nightly trends with Moon and twilight, and calibration controls, in dark, light or red night mode. Similar to a Unihedron SQM dashboard.">
+<meta name="claude:search" content="A working copy of a DIY sky quality meter's web page, filled with two years of simulated readings. It shows live sky brightness, Bortle class, temperature, humidity, pressure, nearby weather, seeing and air quality, GPS with sidereal time, history charts, nightly trends with Moon and twilight, and calibration controls, in dark, light or red night mode. Similar to a Unihedron SQM dashboard.">
 <script>
 // Demo mode: answers the page's API calls from recorded simulator data; nothing reaches a board.
 {
@@ -55,27 +55,32 @@
       return _fetch(`nights/${date}.json`);
     }
     if (p === "/api/logs") return json(d.logs);
+    if (p === "/api/tonight") return json(d.tonight);
+    if (p === "/api/weather") return json(d.current[d.current.length - 1].weather);
+    if (p === "/api/location") return json(d.current[d.current.length - 1].location);
     if (p === "/api/time") return json(d.time);
     if (p.startsWith("/api/calibration/dark/status")) return json(d.dark);
     return json({ ok: false, error: NOPE }, 404);
   };
 }
 </script>
-
 <style>
   :root {
     --bg: #0b0e14; --panel: #131824; --line: #232b3b; --text: #d9dee8; --dim: #8691a8;
     --accent: #7fb2ff; --good: #6fd39a; --warn: #f2b94b; --bad: #ff7a7a; --chart: #7fb2ff; --chart2: #f2b94b;
+    --chart3: #4fd1c5; --chart4: #c39bff;
   }
   :root { color-scheme: dark; }
   body.light {
     color-scheme: light;
     --bg: #f3f5f9; --panel: #ffffff; --line: #d6dce6; --text: #18202c; --dim: #5a6578;
     --accent: #2563eb; --good: #15803d; --warn: #b45309; --bad: #c62828; --chart: #2563eb; --chart2: #c2410c;
+    --chart3: #0f8a7e; --chart4: #7c3aed;
   }
   body.night {
     --bg: #000; --panel: #0d0000; --line: #2a0000; --text: #ff3b30; --dim: #a3221b;
     --accent: #ff3b30; --good: #ff3b30; --warn: #ff6a4d; --bad: #ff8c75; --chart: #ff3b30; --chart2: #a3221b;
+    --chart3: #ff6a4d; --chart4: #8c1c14;
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--text);
@@ -122,6 +127,7 @@
   .kv { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin-top: 10px;
         font-variant-numeric: tabular-nums; }
   .kv dt { color: var(--dim); } .kv dd { margin: 0; text-align: right; }
+  .cardnote { font-size: 12px; line-height: 1.4; color: var(--dim); margin: 10px 0 0; }
   .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px;
          border: 1px solid var(--line); color: var(--dim); }
   .tag.warn { color: var(--warn); border-color: var(--warn); }
@@ -138,6 +144,8 @@
   th:first-child, td:first-child { text-align: left; }
   th { color: var(--dim); font-weight: 500; }
   .trends h3 { font-size: 13px; font-weight: 600; margin: 18px 0 6px; color: var(--text); }
+  .trends h3.fadeh { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .trends h3.fadeh select { font-size: 12px; padding: 2px 6px; }
   .trends p { margin: 0 0 8px; color: var(--dim); font-size: 13px; }
   .trends p.sum { color: var(--text); margin-top: 6px; }
   .trends select#tNight { font-size: 13px; }
@@ -156,7 +164,20 @@
   .legend i.tw { background: var(--dim); opacity: .22; } .legend i.mo { background: var(--chart2); opacity: .16; }
   .lt form { margin-top: 10px; } .lt label { color: var(--dim); font-size: 13px; display: flex; gap: 6px; align-items: center; }
   .lt details { margin-top: 8px; font-size: 13px; color: var(--dim); } .lt summary { cursor: pointer; }
-  .lt .hint { color: var(--dim); font-size: 12px; margin: 10px 0 0; }
+  .lt .hint, .tn .hint { color: var(--dim); font-size: 12px; margin: 10px 0 0; }
+  .tnnext { font-size: 22px; font-weight: 650; line-height: 1.2; margin: 4px 0 12px; font-variant-numeric: tabular-nums; }
+  .tnbar { position: relative; height: 26px; border-radius: 6px; overflow: hidden; background: var(--line); }
+  .tnbar span { position: absolute; top: 0; height: 18px; }
+  .tnbar .moon { top: 19px; height: 7px; background: color-mix(in srgb, var(--chart2) 70%, transparent); border-radius: 2px; }
+  .tnbar .now { top: 0; height: 26px; width: 2px; margin-left: -1px; background: var(--text); }
+  .tnbar .day { background: #a9c4e6; } .tnbar .civil { background: #6f8bb5; } .tnbar .nautical { background: #43567c; }
+  .tnbar .astronomical { background: #262f49; } .tnbar .dark { background: #070910; }
+  body.night .tnbar .day { background: #a3221b; } body.night .tnbar .civil { background: #6e1510; }
+  body.night .tnbar .nautical { background: #470d09; } body.night .tnbar .astronomical { background: #260604; }
+  body.night .tnbar .dark { background: #000; } body.night .tnbar .moon { background: #ff3b30; }
+  .tnaxis { position: relative; height: 16px; font-size: 11px; color: var(--dim); }
+  .tnaxis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+  .tn .kv dd.past, .tn .kv dt.past { opacity: .5; }
   #lt-msg { min-height: 1.2em; font-size: 13px; margin-top: 6px; }
   #lt-msg.err { color: var(--bad); } #lt-msg.ok { color: var(--good); }
   .tablewrap.scroll { max-height: 330px; overflow-y: auto; margin-top: 14px; }
@@ -256,6 +277,15 @@
         <dt>Humidity</dt><dd id="rh">–</dd>
         <dt>Dew point</dt><dd id="dp">–</dd>
         <dt>Margin to dew</dt><dd id="margin">–</dd>
+        <dt class="wx" hidden title="From Open-Meteo for this location, checked once an hour">Weather nearby</dt><dd class="wx" id="wxNow" hidden>–</dd>
+        <dt class="wx" hidden title="Total cloud cover from Open-Meteo, checked once an hour">Cloud cover nearby</dt><dd class="wx" id="wxCloud" hidden>–</dd>
+        <dt class="wx" hidden title="Wind at 10 m from Open-Meteo, checked once an hour; direction is where it blows from">Wind nearby</dt><dd class="wx" id="wxWind" hidden>–</dd>
+        <dt class="wx" hidden title="Wind at 250 hPa, about 10 km up. Strong winds aloft mean turbulent air and poor seeing: under 40 kt usually good, 40–80 fair, over 80 poor. A rough guide, not a seeing forecast">Jet stream</dt><dd class="wx" id="wxJet" hidden>–</dd>
+        <dt class="wx" hidden title="US AQI and fine particles (PM2.5) from Open-Meteo's air-quality service">Air quality</dt><dd class="wx" id="wxAqi" hidden>–</dd>
+        <dt class="wx" hidden title="Aerosol optical depth at 550 nm: haze, smoke and dust that dim the stars. Under 0.1 excellent, 0.1–0.2 good, 0.2–0.4 hazy, over 0.4 very hazy">Transparency (aerosols)</dt><dd class="wx" id="wxAod" hidden>–</dd>
+        <dt class="baro" hidden title="Measured at the meter: what APCC and ASCOM want">Station pressure</dt><dd class="baro" id="pStation" hidden>–</dd>
+        <dt class="baro" hidden title="Reduced to sea level with the GPS altitude, like a weather report">Sea-level pressure</dt><dd class="baro" id="pSea" hidden>–</dd>
+        <dt class="baro" hidden title="Change over the last 3 hours">Pressure trend</dt><dd class="baro" id="pTrend" hidden>–</dd>
         <dt>Reading age</dt><dd id="envAge">–</dd>
       </dl>
     </div>
@@ -268,8 +298,13 @@
         <dt>Satellites used / seen</dt><dd id="sats">–</dd>
         <dt>HDOP</dt><dd id="hdop">–</dd>
         <dt>GPS time (UTC)</dt><dd id="gpsutc">–</dd>
+        <dt title="Mean sidereal time at this longitude: the right ascension on the meridian now">Local sidereal time</dt><dd id="lst">–</dd>
+        <dt id="ltLab">Local time</dt><dd id="ltime">–</dd>
         <dt>NMEA clients</dt><dd id="nmeac">–</dd>
       </dl>
+      <p class="cardnote">HDOP (horizontal dilution of precision) is how well the satellites are spread across
+        the sky for fixing your position. Lower is better: under 1 excellent, 1–2 good, 2–5 fair, over 5 poor.
+        Roughly, position error is HDOP × 2–3 m.</p>
     </div>
     <div class="card lt">
       <h2>Location and time <span id="locTag" class="tag">–</span></h2>
@@ -293,15 +328,26 @@
           <button>Use</button>
         </form>
       </details>
+      <label class="row" style="gap:8px"><input type="checkbox" id="wxOn" checked>
+        Check nearby weather online (Open-Meteo), so rain isn't mistaken for dew</label>
       <form id="fNtp" class="row">
         <label>NTP server <input name="server" placeholder="pool.ntp.org" style="width:12em"></label>
         <button>Save and check</button>
       </form>
       <p class="hint">The ZIP location is used whenever the GPS has no fix: for night boundaries and for
-        twilight and the Moon in Trends. Time is checked against GPS when it has a fix, then NTP, then
+        twilight and the Moon in Trends. The weather lookup sends the location rounded to about 1 km. Time is checked against GPS when it has a fix, then NTP, then
         a web server's clock, then this computer's clock; the board clock is used as is while it
         agrees to within 2 s.</p>
       <div id="lt-msg"></div>
+    </div>
+    <div class="card tn">
+      <h2>Tonight <span id="tnTag" class="tag">–</span></h2>
+      <div id="tnNext" class="tnnext">–</div>
+      <div class="tnbar" id="tnBar" aria-hidden="true"></div>
+      <div class="tnaxis" id="tnAxis" aria-hidden="true"></div>
+      <dl class="kv" id="tnKv"></dl>
+      <p class="hint" id="tnHint">Twilight ends when the Sun is 6° (civil), 12° (nautical) and 18°
+        (astronomical) below the horizon.</p>
     </div>
   </section>
 
@@ -310,12 +356,18 @@
       <span class="row">
         <select id="hours"><option value="1">1 h</option><option value="6" selected>6 h</option>
           <option value="12">12 h</option><option value="24">24 h</option><option value="72">72 h</option>
-          <option value="d183">6 months</option><option value="d365">12 months</option><option value="d730">24 months</option></select>
+          <option value="d31">1 month</option><option value="d92">3 months</option><option value="d183">6 months</option>
+          <option value="d274">9 months</option><option value="d365">12 months</option><option value="d730">24 months</option></select>
       </span></h2>
     <div class="plot hist"><canvas id="chart"></canvas><div class="tip"></div></div>
     <div class="row" style="margin-top:6px;font-size:13px;color:var(--dim)">
       <span><span style="color:var(--chart)">●</span> <span id="histL">mag/arcsec² (left)</span></span>
       <span><span style="color:var(--chart2)">●</span> <span id="histR">temperature <span class="tu">°F</span> (right)</span></span>
+    </div>
+    <div class="plot hist" style="margin-top:14px"><canvas id="chart2"></canvas><div class="tip"></div></div>
+    <div class="row" style="margin-top:6px;font-size:13px;color:var(--dim)">
+      <span><span style="color:var(--chart3)">●</span> <span id="hist2L">humidity % (left)</span></span>
+      <span id="hist2Rw" hidden><span style="color:var(--chart4)">●</span> <span id="hist2R">pressure (right)</span></span>
     </div>
   </section>
 
@@ -368,9 +420,13 @@
       <span><i class="band mo"></i>Moon up</span>
     </div>
     <div class="pair">
-      <div><h3>Position during the night</h3>
+      <div><h3 class="fadeh">Position during the night
+          <select id="nFade" aria-label="How fast older fixes fade">
+            <option value="900">fade: 15 min</option><option value="3600" selected>fade: 1 h</option>
+            <option value="10800">fade: 3 h</option><option value="0">show all</option></select></h3>
         <div class="plot"><canvas id="nScatter" class="sq"></canvas><div class="tip"></div></div>
-        <div class="legend"><span>metres from the night's average; faint = early, solid = late; circle = 2DRMS</span></div></div>
+        <div class="legend"><span id="nFadeNote">metres from the night's average; one dot per minute, the newest ringed;
+          older fixes fade out (half as bright every hour); circle = 2DRMS of the whole night</span></div></div>
       <div><h3>Altitude and satellites</h3>
         <div class="plot"><canvas id="nAlt" class="sq"></canvas><div class="tip"></div></div>
         <div class="legend">
@@ -408,13 +464,20 @@
       <form id="fDark">
         <p><b>3. Dark level.</b> Cap the tube completely so no light gets in, then press Measure
           dark and leave it capped until the countdown ends. This is subtracted from every reading.
-          Do it before adding reference sessions.</p>
+          Do it before adding reference sessions. The sensor's dark signal grows with temperature,
+          so each dark is saved with the air temperature: measure on a cold night and a warm one
+          (a few degrees apart is enough to start) and the meter fits a curve and uses the dark
+          that matches each reading's temperature.</p>
         <label>Average over last (minutes)<input name="minutes" type="number" value="5" min="3" max="60" required></label>
-        <div class="row"><button>Measure dark</button><button type="button" id="darkClear">Clear dark</button></div>
+        <div class="row"><button>Measure dark</button><button type="button" id="darkClear">Clear all darks</button></div>
       </form>
     </div>
     <div id="msg"></div>
     <div class="tablewrap"><table>
+      <thead><tr><th>Dark measured (UTC)</th><th>Temp <span class="tu">°F</span></th><th>Dark level</th><th>Readings</th><th></th></tr></thead>
+      <tbody id="darks"><tr><td colspan="5" style="color:var(--dim)">No dark levels yet.</td></tr></tbody>
+    </table></div>
+    <div class="tablewrap" style="margin-top:12px"><table>
       <thead><tr><th>Session (UTC)</th><th>Reference</th><th>Measured</th><th>σ</th><th>n</th><th>Temp <span class="tu">°F</span></th><th>Offset</th><th></th></tr></thead>
       <tbody id="sessions"><tr><td colspan="8" style="color:var(--dim)">No sessions yet.</td></tr></tbody>
     </table></div>
@@ -511,11 +574,34 @@ async function api(path, body) {
 function age(s) { return s == null ? "–" : s < 90 ? `${s.toFixed(0)} s` : `${(s / 60).toFixed(1)} min`; }
 function msg(text, ok) { const m = $("msg"); m.textContent = text; m.className = ok ? "ok" : "err"; }
 
+let lastCal = null;
 function renderCal(c) {
+  lastCal = c;
   $("cOffset").textContent = (c.offset >= 0 ? "+" : "") + c.offset.toFixed(3);
   $("cMode").textContent = c.mode === "manual" ? "manual" : `average of ${c.sessions.length} session(s)`;
   $("cSpread").textContent = c.session_spread == null ? "–" : `±${c.session_spread.toFixed(3)}`;
-  $("cDark").textContent = c.dark_norm ? `${c.dark_norm.toPrecision(3)} (${c.dark_utc.replace("T", " ").slice(0, 16)})` : "none";
+  const dk = c.dark || { kind: c.dark_norm ? "single" : "none", darks: [], dark_now: c.dark_norm };
+  $("cDark").textContent = dk.kind === "none" ? "none"
+    : dk.kind === "single" ? `${dk.dark_now.toExponential(2)}, the same at every temperature` +
+        (dk.darks.length > 1 ? ` (average of ${dk.darks.length}; measure one at least 3° apart to fit a curve)` : "")
+    : `${dk.dark_now.toExponential(2)} at ${dk.now_temp_c == null ? "–" : toT(dk.now_temp_c).toFixed(1) + " " + TU()}` +
+      ` · fitted from ${dk.n} darks, ${toT(dk.range_c[0]).toFixed(0)} to ${toT(dk.range_c[1]).toFixed(0)} ${TU()}` +
+      (dk.doubling_c ? `, doubles every ${dT(dk.doubling_c).toFixed(1)} ${TU()}` : ", flat") +
+      (dk.extrapolated ? " · outside the measured range: a dark at this temperature would help" : "");
+  const dtb = $("darks");
+  dtb.innerHTML = dk.darks.length ? "" : '<tr><td colspan="5" style="color:var(--dim)">No dark levels yet.</td></tr>';
+  for (const d of [...dk.darks].reverse()) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${d.utc ? esc(d.utc.replace("T", " ").slice(0, 16)) : "–"}</td>
+      <td>${d.temp_c == null ? "not recorded" : toT(d.temp_c).toFixed(1)}</td><td>${Number(d.dark_norm).toExponential(2)}</td>
+      <td>${d.n ?? "–"}${d.sem_pct != null ? ` (±${d.sem_pct}%)` : ""}</td>
+      <td><button class="danger" data-dark="${esc(d.id)}">Delete</button></td>`;
+    dtb.appendChild(tr);
+  }
+  dtb.querySelectorAll("button[data-dark]").forEach(b => b.onclick = async () => {
+    try { renderCal((await api("/api/calibration/dark/delete", { id: b.dataset.dark })).result); msg("Dark level deleted.", true); refresh(); }
+    catch (e) { msg(e.message); }
+  });
   $("calTag").textContent = c.calibrated ? "calibrated" : "uncalibrated";
   $("calTag").className = "tag " + (c.calibrated ? "good" : "warn");
   const tb = $("sessions");
@@ -533,6 +619,30 @@ function renderCal(c) {
     catch (e) { msg(e.message); }
   });
 }
+
+// sidereal and local time, ticking every second from the board's (GPS-checked) clock
+const clk = { off: 0, lon: null, lonSrc: null, tz: null, zip: null };
+function lstHours(t, lon) {                    // mean sidereal time (IAU 1982 GMST) + east longitude
+  const d = t / 86400 + 2440587.5 - 2451545.0, T = d / 36525;
+  const g = 280.46061837 + 360.98564736629 * d + 0.000387933 * T * T - T * T * T / 38710000;
+  return ((((g + lon) % 360) + 360) % 360) / 15;
+}
+function hms(h) { const s = Math.floor(h * 3600 + 1e-6) % 86400;
+  return [s / 3600 | 0, (s / 60 | 0) % 60, s % 60].map(v => String(v).padStart(2, "0")).join(":"); }
+function tickClock() {
+  const t = Date.now() / 1000 + clk.off;
+  $("lst").textContent = clk.lon == null ? "needs a location" : hms(lstHours(t, clk.lon));
+  $("lst").title = clk.lon == null ? "" : `at longitude ${clk.lon.toFixed(3)}° (${clk.lonSrc === "GPS" ? "GPS fix" : clk.lonSrc})`;
+  let tz = clk.tz, how = clk.zip ? `ZIP ${clk.zip}` : "entered location";
+  if (!tz) { tz = Intl.DateTimeFormat().resolvedOptions().timeZone; how = "this browser"; }
+  $("ltLab").textContent = `Local time (${how})`;
+  try {
+    $("ltime").textContent = new Intl.DateTimeFormat(undefined, { timeZone: tz, hour: "numeric", minute: "2-digit",
+      second: "2-digit", timeZoneName: "short" }).format(new Date(t * 1000));
+    $("ltime").title = tz;
+  } catch (e) { $("ltime").textContent = "–"; }
+}
+setInterval(tickClock, 1000);
 
 async function refresh() {
   try {
@@ -563,8 +673,44 @@ async function refresh() {
     $("dp").textContent = e.dewpoint_f == null ? "–" : `${toT(e.dewpoint_c).toFixed(1)} ${TU()}`;
     $("margin").textContent = e.dew_margin_c == null ? "–" : `${dT(e.dew_margin_c).toFixed(1)} ${TU()}`;
     $("envAge").textContent = e.available ? age(e.age_s) : "–";
-    $("dewTag").textContent = !e.available ? "no data" : !e.ok ? "not detected" : e.dew_risk ? "dew risk" : "dry";
-    $("dewTag").className = "tag " + (e.ok && !e.dew_risk ? "good" : "warn");
+    const w = d.weather || {}, wk = !!w.known;
+    const wet = wk && (w.raining || w.snowing) ? (w.snowing ? "snowing" : "raining")
+      : wk && w.hours_since_rain != null && (e.dew_risk || e.rh >= 85) ? "wet after rain" : null;
+    $("dewTag").textContent = !e.available ? "no data" : !e.ok ? "not detected" : wet || (e.dew_risk ? "dew risk" : "dry");
+    $("dewTag").className = "tag " + (e.ok && !e.dew_risk && !wet ? "good" : "warn");
+    for (const el of document.querySelectorAll(".wx")) el.hidden = !w.enabled;
+    const mm = v => TU() === "°F" ? `${(v / 25.4).toFixed(2)} in` : `${v.toFixed(1)} mm`;
+    $("wxNow").textContent = !w.enabled ? "–" : !wk ? (w.error ? `unavailable (${w.error})` : "checking…")
+      : [w.description[0].toUpperCase() + w.description.slice(1),
+         w.raining || w.snowing ? null : w.hours_since_rain != null ? `rain ${w.hours_since_rain < 1 ? "<1" : Math.round(w.hours_since_rain)} h ago` : null,
+         `${mm(w.precip_6h_mm)} past 6 h`].filter(Boolean).join(" · ");
+    $("wxCloud").textContent = !w.enabled || !wk || w.cloud_cover == null ? "–" : `${w.cloud_cover} %`;
+    const spd = v => TU() === "°F" ? `${(v / 1.609344).toFixed(0)} mph` : `${v.toFixed(0)} km/h`;
+    $("wxWind").textContent = !w.enabled || !wk || w.wind_kmh == null ? "–"
+      : w.wind_kmh < 3 ? "calm"
+      : `${spd(w.wind_kmh)}${w.wind_from ? " from " + w.wind_from : ""}` +
+        (w.wind_gust_kmh != null && w.wind_gust_kmh >= w.wind_kmh + 8 ? `, gusts ${spd(w.wind_gust_kmh)}` : "");
+    $("wxJet").textContent = !w.enabled || !wk || w.jet_kn == null ? "–"
+      : `${w.jet_kn} kt${w.jet_from ? " " + w.jet_from : ""}` +
+        (w.jet_max_12h_kn != null && w.jet_max_12h_kn >= w.jet_kn + 15 ? ` · max ${w.jet_max_12h_kn} in 12 h` : "") +
+        ` · ${w.jet_seeing} seeing`;
+    const a = w.air || {}, ak = w.enabled && a.known;
+    $("wxAqi").textContent = !w.enabled ? "–" : !ak ? (a.error && a.error !== "waiting for the first lookup" ? "unavailable" : "checking…")
+      : [a.us_aqi != null ? `AQI ${Math.round(a.us_aqi)} (${a.aqi_rating})` : null,
+         a.pm2_5 != null ? `PM2.5 ${a.pm2_5.toFixed(1)} µg/m³` : null].filter(Boolean).join(" · ") || "–";
+    $("wxAod").textContent = !ak || a.aod == null ? "–" : `AOD ${a.aod.toFixed(2)} · ${a.aod_rating}` +
+      (a.dust != null && a.dust >= 20 ? ` · dust ${Math.round(a.dust)} µg/m³` : "");
+    const wxBox = $("wxOn");
+    if (wxBox && document.activeElement !== wxBox) wxBox.checked = w.enabled !== false;
+    const b = d.pressure || {}, us = TU() === "°F";      // inches of mercury with °F, hPa with °C
+    for (const el of document.querySelectorAll(".baro")) el.hidden = !b.available;
+    const pr = (hpa, inhg, dec) => hpa == null ? "–" : us ? `${inhg.toFixed(dec)} inHg` : `${hpa.toFixed(1)} hPa`;
+    $("pStation").textContent = b.ok ? pr(b.station_hpa, b.station_inhg, 2) : "not detected";
+    $("pSea").textContent = b.sea_level_hpa == null ? (b.ok ? "needs a GPS altitude" : "–") : pr(b.sea_level_hpa, b.sea_level_inhg, 2);
+    $("pTrend").textContent = b.tendency == null ? (b.ok ? "after 3 hours of readings" : "–")
+      : (() => { const v = us ? b.tendency_3h_hpa * 0.02953 : b.tendency_3h_hpa, dp = us ? 2 : 1;
+                 const t = v.toFixed(dp), z = +t === 0;           // no "-0.00"
+                 return `${b.tendency}, ${z ? (0).toFixed(dp) : (v > 0 ? "+" : "") + t} ${us ? "inHg" : "hPa"} in 3 h`; })();
 
 
     const g = d.gps || {};
@@ -573,8 +719,14 @@ async function refresh() {
     $("latlon").textContent = g.latitude == null ? "–" : `${g.latitude.toFixed(5)}, ${g.longitude.toFixed(5)}`;
     $("alt").textContent = g.altitude_m == null ? "–" : `${g.altitude_m.toFixed(0)} m / ${(g.altitude_m * 3.28084).toFixed(0)} ft`;
     $("sats").textContent = g.available ? `${g.satellites_used ?? "–"} / ${g.satellites_in_view ?? "–"}` : "–";
-    $("hdop").textContent = g.hdop ?? "–";
+    $("hdop").textContent = g.hdop == null ? "–" : `${g.hdop} (${g.hdop < 1 ? "excellent" : g.hdop <= 2 ? "good" : g.hdop <= 5 ? "fair" : "poor"})`;
     $("gpsutc").textContent = g.gps_utc ? g.gps_utc.replace("T", " ").replace("+00:00", "") : "–";
+    const loc = d.location || {}, man = loc.manual || {};
+    clk.off = d.time && d.time.time ? d.time.time - Date.now() / 1000 : 0;
+    clk.lon = g.fix && g.longitude != null ? g.longitude : loc.in_use ? loc.in_use.lon : null;
+    clk.lonSrc = g.fix && g.longitude != null ? "GPS" : loc.in_use ? loc.in_use.source : null;
+    clk.tz = man.tz || null; clk.zip = man.zip || null;
+    tickClock();
     $("nmeac").textContent = g.available ? g.nmea_clients : "–";
     $("gpsTag").textContent = !g.available ? "no data" : g.fix ? `${g.fix_type} fix` : "searching";
     $("gpsTag").className = "tag " + (g.fix ? "good" : "warn");
@@ -764,6 +916,13 @@ $("locClear").onclick = () => arm($("locClear"), "Clear", "Click again", async (
   try { await api("/api/location/clear", {}); ltMsg("ZIP / coordinates cleared.", true); refresh(); loadTrends(); }
   catch (e) { ltMsg(e.message); }
 });
+$("wxOn").onchange = async ev => {
+  try {
+    await api("/api/settings/weather", { enabled: ev.target.checked });
+    ltMsg(ev.target.checked ? "Weather lookup on: the first answer takes a few seconds." : "Weather lookup off.", true);
+    setTimeout(refresh, 4000);
+  } catch (e) { ltMsg(e.message); }
+};
 $("fNtp").onsubmit = async ev => {
   ev.preventDefault(); ltMsg("Checking NTP…", true);
   try {
@@ -792,8 +951,64 @@ function drawHistory() {
   $("histL").textContent = long ? "nightly median, Moon down, mag/arcsec² (left)" : "mag/arcsec² (left)";
   $("histR").textContent = long ? `daily low–high band and mean, ${TU()} (right)` : `temperature ${TU()} (right)`;
   if (long) drawLong(lastHist); else drawChart(lastHist);
+  drawHumPres(lastHist);
 }
+// humidity (left) and, once a BMP388 is fitted, pressure (right): sea level when the GPS altitude is known
+function drawHumPres(h) {
+  const us = TU() === "°F", P = v => v == null ? null : us ? v * 0.0295300 : v;
+  const pu = us ? "inHg" : "hPa", pf = v => us ? v.toFixed(2) : v.toFixed(1), pspan = us ? 0.1 : 3;
+  const long = !!h.long;
+  let items, humS, presS, hv, pv, sl, empty;
+  if (long) {
+    const N = h.nights, today = Math.floor(Date.now() / 1000 / DAY);
+    const H = N.filter(n => n.rh_mean != null), Q = N.filter(n => n.p_mean_hpa != null);
+    sl = Q.length > 0 && Q.every(n => n.slp_mean_hpa != null);
+    const pk = k => n => P(sl ? n["slp" + k] : n["p" + k]);
+    hv = H.flatMap(n => [n.rh_min, n.rh_max]); pv = Q.flatMap(n => [pk("_min_hpa")(n), pk("_max_hpa")(n)]);
+    items = N.map(n => ({ x: nightX(n.night), n }));
+    humS = [{ band: true, color: alpha(cssv("--chart3"), 0.22), gap: 1.5, pts: H.map(n => [nightX(n.night), n.rh_min, n.rh_max]) },
+            { pts: H.map(n => [nightX(n.night), n.rh_mean]), color: cssv("--chart3"), width: 1.4, gap: 1.5 }];
+    presS = Q.length ? [{ axis: "R", band: true, color: alpha(cssv("--chart4"), 0.2), gap: 1.5,
+                          pts: Q.map(n => [nightX(n.night), pk("_min_hpa")(n), pk("_max_hpa")(n)]) },
+                        { axis: "R", pts: Q.map(n => [nightX(n.night), pk("_mean_hpa")(n)]), color: cssv("--chart4"), width: 1.4, gap: 1.5 }] : [];
+    empty = H.length || Q.length ? null : "No humidity in this window yet.";
+    plot($("chart2"), { x0: today - h.days, x1: today + 0.5, xTicks: monthTicks, items, empty,
+      tip: it => { const n = it.n; return `<b>${n.night}</b> (noon to noon)` +
+        (n.rh_mean != null ? `<br>Humidity ${n.rh_min.toFixed(0)}–${n.rh_max.toFixed(0)} %, mean ${n.rh_mean.toFixed(0)} %` : "<br>No humidity") +
+        (n.p_mean_hpa != null ? `<br>Pressure ${pf(pk("_min_hpa")(n))}–${pf(pk("_max_hpa")(n))} ${pu}` : ""); },
+      yl: hv.length ? { range: hRange(hv), fmt: v => v.toFixed(0) } : null,
+      yr: pv.length ? { range: niceRange(pv, pspan), fmt: pf } : null,
+      series: [...humS, ...presS] });
+  } else {
+    const now = Date.now() / 1000, en = h.environment || [], pr = h.pressure || [];
+    sl = pr.length > 0 && pr.every(p => p.slp != null);
+    const pval = p => P(sl ? p.slp : p.hpa);
+    const Hm = new Map(en.map(p => [Math.round(p.t / 60), p.rh])), Pm = new Map(pr.map(p => [Math.round(p.t / 60), pval(p)]));
+    items = [...new Set([...Hm.keys(), ...Pm.keys()])].sort((a, b) => a - b).map(k => ({ x: k * 60, rh: Hm.get(k), p: Pm.get(k) }));
+    hv = en.map(p => p.rh); pv = pr.map(pval);
+    plot($("chart2"), { x0: now - h.hours * 3600, x1: now, xTicks: histTicks(h.hours), items,
+      empty: en.length || pr.length ? null : "No humidity in this window yet.",
+      tip: it => `<b>${fmtClock(it.x)}</b>` + (it.rh != null ? `<br>Humidity ${it.rh.toFixed(1)} %` : "<br>No humidity") +
+        (it.p != null ? `<br>Pressure ${pf(it.p)} ${pu}` : ""),
+      yl: hv.length ? { range: hRange(hv), fmt: v => v.toFixed(0) } : null,
+      yr: pv.length ? { range: niceRange(pv, pspan), fmt: pf } : null,
+      series: [{ pts: en.map(p => [p.t, p.rh]), color: cssv("--chart3"), gap: 300 },
+               { axis: "R", pts: pr.map(p => [p.t, pval(p)]), color: cssv("--chart4"), gap: 300 }] });
+  }
+  $("hist2L").textContent = long ? "daily humidity low–high band and mean, % (left)" : "humidity % (left)";
+  $("hist2Rw").hidden = !pv.length;
+  $("hist2R").textContent = `${long ? "daily " : ""}${sl ? "sea-level" : "station"} pressure${long ? " low–high band and mean" : ""}, ${pu} (right)`;
+}
+function hRange(v) { const r = niceRange(v, 10); return r && [Math.max(0, r[0]), Math.min(100, r[1])]; }
 function monthTicks(a, b, pw) {
+  if (b - a <= 45) {                             // about a month: a tick every few days, labelled "Dec 8"
+    const want = Math.max(2, Math.floor(pw / 64)), st = [1, 2, 3, 7].find(s => (b - a) / s <= want) || 7, out = [];
+    for (let x = Math.ceil(a); x <= b; x++) {
+      const d = new Date(x * DAY * 1000);
+      if ((d.getUTCDate() - 1) % st === 0 && d.getUTCDate() <= 29) out.push({ x, label: `${MON[d.getUTCMonth()]} ${d.getUTCDate()}` });
+    }
+    return out;
+  }
   const want = Math.max(2, Math.floor(pw / 56)), span = (b - a) / 30.44;
   const st = [1, 2, 3, 6, 12].find(s => span / s <= want) || 12, out = [];
   const d0 = new Date(a * DAY * 1000);
@@ -875,7 +1090,8 @@ let darkRun = null;
 async function storeDark(minutes) {
   const st = await api(`/api/calibration/dark/status?minutes=${minutes}`).catch(() => null);
   renderCal((await api("/api/calibration/dark", { minutes })).result);
-  let t = "Dark level stored";
+  const latest = lastCal && lastCal.dark && lastCal.dark.darks.length ? lastCal.dark.darks[lastCal.dark.darks.length - 1] : null;
+  let t = "Dark level stored" + (latest && latest.temp_c != null ? ` at ${toT(latest.temp_c).toFixed(1)} ${TU()}` : "");
   if (st) t += ` from ${st.max_gain_readings} readings` + (st.sem_pct != null ? ` (±${st.sem_pct}%)` : "") +
     (st.enough ? "" : `. That's fewer than the ${st.need} that give a steady value; measuring for longer would be better`);
   msg(t + ". You can uncap the tube.", true); refresh(); loadHistory();
@@ -926,7 +1142,7 @@ $("fDark").onsubmit = async ev => {
   darkRun.timer = setInterval(tick, 5000); tick();
 };
 $("darkClear").onclick = async () => {
-  try { renderCal((await api("/api/calibration/dark/clear", {})).result); msg("Dark level cleared.", true); refresh(); }
+  try { renderCal((await api("/api/calibration/dark/clear", {})).result); msg("All dark levels cleared.", true); refresh(); }
   catch (e) { msg(e.message); }
 };
 $("reset").onclick = async () => {
@@ -1070,6 +1286,20 @@ function drawPlot(cv) {
 }
 
 // east/north scatter in metres, equal scale
+function fadeHalf() { const v = Number($("nFade")?.value); return isFinite(v) ? v : 3600; }
+function fadeNote() {
+  const v = fadeHalf(), n = $("nFadeNote"); if (!n) return;
+  const w = v === 0 ? "every fix shown at the same strength" : v === 900 ? "older fixes fade out (half as bright every 15 minutes)"
+    : v === 3600 ? "older fixes fade out (half as bright every hour)" : "older fixes fade out (half as bright every 3 hours)";
+  n.textContent = `metres from the night's average; one dot per minute${v ? ", the newest ringed" : ""}; ${w}; circle = 2DRMS of the whole night`;
+}
+try { const f = localStorage.getItem("posFade"); if (f != null && $("nFade")) $("nFade").value = f; } catch (e) {}
+fadeNote();
+$("nFade")?.addEventListener("change", () => {
+  try { localStorage.setItem("posFade", $("nFade").value); } catch (e) {}
+  fadeNote(); const cv = $("nScatter"); if (cv._o) { cv._o.half = fadeHalf(); cv._hi = null; drawScatter(cv); }
+});
+setInterval(() => { const cv = $("nScatter"); if (cv._o && cv._o.live) drawScatter(cv); }, 60000);
 function scatter(cv, o) { cv._o = o; cv._draw = drawScatter; drawScatter(cv); hookHover(cv); }
 function drawScatter(cv) {
   const o = cv._o, [g, W, H] = canvasCtx(cv), dim = cssv("--dim"), line = cssv("--line");
@@ -1087,11 +1317,21 @@ function drawScatter(cv) {
     g.fillText(lbl, cx - side / 2 - 6 - g.measureText(lbl).width, y + 4);
   }
   g.fillText("N ↑   E →", cx + side / 2 - 58, T + 12);
-  const c = cssv("--chart"), t0 = o.items[0].t, t1 = o.items[o.items.length - 1].t || t0 + 1;
-  for (const it of o.items) {
+  // older fixes fade: half as bright every `half` seconds, gone below 3 % (0 = show all, full strength)
+  const c = cssv("--chart"), last = o.items[o.items.length - 1].t, half = o.half || 0;
+  const ref = o.live ? Math.max(last, Date.now() / 1000) : last;
+  const op = it => half ? 0.9 * Math.pow(0.5, Math.max(0, ref - it.t) / half) : 0.55;
+  cv._vis = o.items.map(it => op(it) >= 0.03);
+  o.items.forEach((it, i) => {
+    if (!cv._vis[i]) return;
     const [x, y] = P(it.e, it.n);
-    g.fillStyle = alpha(c, 0.15 + 0.75 * (it.t - t0) / ((t1 - t0) || 1));
+    g.fillStyle = alpha(c, op(it));
     g.beginPath(); g.arc(x, y, 2.2, 0, 7); g.fill();
+  });
+  if (half) {                                         // ring the newest fix
+    const it = o.items[o.items.length - 1], [x, y] = P(it.e, it.n);
+    g.fillStyle = c; g.beginPath(); g.arc(x, y, 3, 0, 7); g.fill();
+    g.strokeStyle = c; g.lineWidth = 1.2; g.beginPath(); g.arc(x, y, 6, 0, 7); g.stroke();
   }
   g.strokeStyle = cssv("--chart2"); g.lineWidth = 1.4;
   g.beginPath(); g.arc(cx, cy, o.drms2 * S, 0, 7); g.stroke();
@@ -1103,7 +1343,7 @@ function drawScatter(cv) {
   g.lineWidth = 1;
   cv._pick = (px, py) => {
     let bi = null, bd = 400;
-    o.items.forEach((it, i) => { const [x, y] = P(it.e, it.n), d = (x - px) ** 2 + (y - py) ** 2; if (d < bd) { bd = d; bi = i; } });
+    o.items.forEach((it, i) => { if (!cv._vis[i]) return; const [x, y] = P(it.e, it.n), d = (x - px) ** 2 + (y - py) ** 2; if (d < bd) { bd = d; bi = i; } });
     return bi;
   };
 }
@@ -1268,7 +1508,7 @@ function drawNight() {
     const ext = Math.max(2, drms2 * 1.1, ...its.map(i => Math.max(Math.abs(i.e), Math.abs(i.n)))) * 1.08;
     sc = { items: its, ext, drms2 };
   }
-  scatter($("nScatter"), { ...sc, tip: it => `<b>${fmtClock(it.t)}</b><br>East ${sgn(it.e, 2)} m<br>North ${sgn(it.n, 2)} m` +
+  scatter($("nScatter"), { ...sc, half: fadeHalf(), live: R.length && Date.now() / 1000 - R[R.length - 1].t < 600, tip: it => `<b>${fmtClock(it.t)}</b><br>East ${sgn(it.e, 2)} m<br>North ${sgn(it.n, 2)} m` +
     `<br>Altitude ${f1(it.r.alt, 1)} m<br>${f1(it.r.sats, 0)} sats, HDOP ${f1(it.r.hdop, 2)}` });
 
   const sats = F.map(r => r.sats).filter(v => v != null);
@@ -1435,8 +1675,65 @@ setInterval(loadHistory, 30000);
 setInterval(loadLogs, 60000);
 setInterval(loadTrends, 300000);
 // this computer's clock, as the last-resort time reference when the board has neither GPS nor network time
-const sendClock = () => api("/api/time/browser", { t: Date.now() }).catch(() => {});
+const sendClock = () => {
+  let tz = ""; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) {}
+  api("/api/time/browser", { t: Date.now(), tz, offset_min: -new Date().getTimezoneOffset() }).catch(() => {});
+};
 sendClock(); setInterval(sendClock, 60000);
+
+// ---------------------------------------------------------------- tonight
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const TN_LABEL = { sunset: "Sunset", civil_dusk: "Civil twilight ends", nautical_dusk: "Nautical twilight ends",
+  astro_dusk: "Astronomical darkness begins", astro_dawn: "Astronomical darkness ends", nautical_dawn: "Nautical twilight begins",
+  civil_dawn: "Civil twilight begins", sunrise: "Sunrise", moonrise: "Moonrise", moonset: "Moonset" };
+const TN_TAG = { day: "daylight", civil: "civil twilight", nautical: "nautical twilight", astronomical: "astronomical twilight", dark: "dark" };
+let tnData = null;
+function inFor(s) {
+  const m = Math.max(0, Math.round(s / 60)), h = Math.floor(m / 60);
+  return h ? `${h} h ${pad2(m % 60)} min` : `${m} min`;
+}
+const span = iv => `${fmtClock(iv[0])}–${fmtClock(iv[1])}, ${((iv[1] - iv[0]) / 3600).toFixed(1)} h`;
+function drawTonight() {
+  const d = tnData, kv = $("tnKv");
+  if (!d) return;
+  if (d.ok === false) {
+    $("tnNext").textContent = "–"; $("tnTag").textContent = "no location"; $("tnTag").className = "tag warn";
+    kv.innerHTML = `<dt>Times</dt><dd>${esc(d.error || "unavailable")}</dd>`; $("tnBar").innerHTML = $("tnAxis").innerHTML = ""; return;
+  }
+  const now = Date.now() / 1000, n = d.now || {};
+  const ph = (d.phases.find(p => p[0] <= now && now < p[1]) || [0, 0, n.phase])[2];
+  $("tnTag").textContent = TN_TAG[ph] + (ph !== "day" && n.moon_up ? " · Moon up" : "");
+  $("tnTag").className = "tag " + (ph === "dark" && !n.moon_up ? "good" : "");
+  const next = d.events.find(e => e.t > now);
+  const darkNow = d.dark.find(iv => iv[0] <= now && now < iv[1]);
+  $("tnNext").textContent = darkNow ? `Dark until ${fmtClock(darkNow[1])} (${inFor(darkNow[1] - now)})`
+    : next ? `${TN_LABEL[next.key]} in ${inFor(next.t - now)}` : "No more events this night";
+  const X = t => ((t - d.start) / (d.end - d.start) * 100).toFixed(2) + "%";
+  const W = (a, b) => ((b - a) / (d.end - d.start) * 100).toFixed(2) + "%";
+  $("tnBar").innerHTML = d.phases.map(p => `<span class="${p[2]}" style="left:${X(p[0])};width:${W(p[0], p[1])}"></span>`).join("") +
+    d.moon_up.map(m => `<span class="moon" style="left:${X(m[0])};width:${W(m[0], m[1])}"></span>`).join("") +
+    (now >= d.start && now <= d.end ? `<span class="now" style="left:${X(now)}"></span>` : "");
+  const ticks = [], t0 = new Date(d.start * 1000); t0.setMinutes(0, 0, 0);
+  for (let t = t0.getTime() / 1000 + 3600; t <= d.end - 1800; t += 3600)
+    if (new Date(t * 1000).getHours() % 6 === 0 && t >= d.start + 1800) ticks.push(t);
+  $("tnAxis").innerHTML = ticks.map(t => `<span style="left:${X(t)}">${fmtClock(t)}</span>`).join("");
+  const row = (k, v, past) => `<dt class="${past ? "past" : ""}">${k}</dt><dd class="${past ? "past" : ""}">${v}</dd>`;
+  let html = d.events.map(e => row(TN_LABEL[e.key], fmtClock(e.t), e.t < now)).join("");
+  if (!d.events.some(e => e.key === "sunset" || e.key === "sunrise"))
+    html += row("Sun", d.sun_min_alt > -0.8 ? "above the horizon all night" : "below the horizon all day");
+  html += row("Astronomical darkness", d.dark.length ? d.dark.map(span).join("<br>") : "none tonight");
+  html += row("Dark with the Moon down", d.dark_moonless.length ? d.dark_moonless.map(span).join("<br>") : "none tonight");
+  html += row("Moon", `${Math.round(d.moon_illum * 100)}% lit, ${d.moon_waxing ? "waxing" : "waning"}`);
+  kv.innerHTML = html;
+  $("tnHint").textContent = `Night of ${d.night}, local noon to noon, at the ${d.site_source === "gps" ? "GPS position" :
+    d.site_source === "zip" ? "ZIP code location" : d.site_source === "manual" ? "entered location" : "last GPS position"}. ` +
+    "Twilight ends when the Sun is 6° (civil), 12° (nautical) and 18° (astronomical) below the horizon. The bar runs noon to noon: lighter is a brighter sky, the stripe under it is the Moon above the horizon, the line is now.";
+}
+async function loadTonight() {
+  try { tnData = await api("/api/tonight"); } catch (e) { tnData = { ok: false, error: e.message }; }
+  drawTonight();
+}
+loadTonight(); setInterval(loadTonight, 300000); setInterval(drawTonight, 30000);
 </script>
 </body>
 </html>
