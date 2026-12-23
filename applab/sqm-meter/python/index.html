@@ -102,7 +102,7 @@
   .legend i.dash { width: 14px; height: 0; border-radius: 0; border-top: 2px dashed; vertical-align: 3px; }
   .legend i.bar { border-radius: 2px; background: var(--dim); opacity: .35; }
   .legend i.band { border-radius: 2px; width: 14px; }
-  .legend i.tw { background: var(--dim); opacity: .22; } .legend i.mo { background: var(--chart2); opacity: .16; }
+  .legend i.tw { background: var(--dim); opacity: .16; } .legend i.dy { background: var(--dim); opacity: .36; } .legend i.mo { background: var(--chart2); opacity: .16; }
   .lt form { margin-top: 10px; } .lt label { color: var(--dim); font-size: 13px; display: flex; gap: 6px; align-items: center; }
   .lt details { margin-top: 8px; font-size: 13px; color: var(--dim); } .lt summary { cursor: pointer; }
   .lt .hint, .tn .hint { color: var(--dim); font-size: 12px; margin: 10px 0 0; }
@@ -370,6 +370,7 @@
     <div class="legend">
       <span><i style="background:var(--chart)"></i>mag/arcsec²</span>
       <span><i style="background:var(--chart2)"></i>temperature <span class="tu">°F</span> (right)</span>
+      <span><i class="band dy"></i>daylight</span>
       <span><i class="band tw"></i>twilight</span>
       <span><i class="band mo"></i>Moon up</span>
     </div>
@@ -397,7 +398,8 @@
       <span><i style="background:var(--chart2)"></i>Sun</span>
       <span><i style="background:var(--chart)"></i>Moon</span>
       <span><i class="dash" style="border-color:var(--dim)"></i>horizon and −18° (astronomical darkness)</span>
-      <span><i class="band tw"></i>Sun above −18°</span>
+      <span><i class="band dy"></i>daylight</span>
+      <span><i class="band tw"></i>twilight</span>
     </div>
     <p class="hint" id="smHint" style="font-size:12px;color:var(--dim);margin:8px 0 0">Height above the horizon, in degrees, for the night picked under Trends, local noon to noon.</p>
     <p style="font-size:13px;margin:8px 0 0" id="smAstroRow" hidden>Cloud, seeing and transparency forecast for this location:
@@ -1592,6 +1594,15 @@ function markNight() {
   for (const tr of $("tTable").tBodies[0].rows) tr.classList.toggle("on", tr.dataset.night === $("tNight").value);
 }
 
+// background shading from the Sun's altitude: stronger for daylight, lighter for twilight (Sun 0.8°-18° down)
+function skyBands(pts, end) {
+  const out = [], kind = v => v > -0.833 ? "day" : v >= -18 ? "tw" : null, shade = { day: 0.36, tw: 0.16 };
+  let cur = null, a = null;
+  pts.forEach(([t, v], i) => { const k = kind(v);
+    if (k !== cur) { if (cur) out.push([a, t, alpha(cssv("--dim"), shade[cur])]); cur = k; a = t; } });
+  if (cur) out.push([a, end, alpha(cssv("--dim"), shade[cur])]);
+  return out;
+}
 function drawSunMoon() {
   const d = nData, k = d && d.sky;
   const now = Date.now() / 1000;
@@ -1604,11 +1615,7 @@ function drawSunMoon() {
   const ts = k.sun.map((_, i) => k.t0 + i * k.step);
   const all = k.sun.concat(k.moon);
   const lo = Math.max(-90, Math.floor(Math.min(...all) / 15) * 15), hi = Math.min(90, Math.ceil(Math.max(...all) / 15) * 15);
-  const bands = [];
-  let a = null;
-  ts.forEach((t, i) => { const up = k.sun[i] >= -18;
-    if (up && a == null) a = t; if (!up && a != null) { bands.push([a, t, alpha(cssv("--dim"), 0.22)]); a = null; } });
-  if (a != null) bands.push([a, k.end, alpha(cssv("--dim"), 0.22)]);
+  const bands = skyBands(ts.map((t, i) => [t, k.sun[i]]), k.end);
   const ticks = (x0, x1, pw) => { const out = [], t0 = new Date(x0 * 1000), every = pw < 520 ? 6 : 3; t0.setMinutes(0, 0, 0);
     for (let t = t0.getTime() / 1000 + 3600; t <= x1 - 1800; t += 3600)
       if (new Date(t * 1000).getHours() % every === 0 && t >= x0 + 1800) out.push({ x: t, label: fmtClock(t) });
@@ -1630,7 +1637,8 @@ function drawSunMoon() {
 function drawNight() {
   const d = nData, R = d ? d.rows : [];
   const x0 = R.length ? R[0].t : 0, x1 = R.length ? Math.max(R[R.length - 1].t, x0 + 60) : 1;
-  const bands = [...runs(R, r => r.sun_alt != null && r.sun_alt >= -18).map(b => [...b, alpha(cssv("--dim"), 0.22)]),
+  const bands = [...runs(R, r => r.sun_alt != null && r.sun_alt > -0.833).map(b => [...b, alpha(cssv("--dim"), 0.36)]),
+                 ...runs(R, r => r.sun_alt != null && r.sun_alt >= -18 && r.sun_alt <= -0.833).map(b => [...b, alpha(cssv("--dim"), 0.16)]),
                  ...runs(R, r => r.moon_alt != null && r.moon_alt > 0).map(b => [...b, alpha(cssv("--chart2"), 0.16)])];
   const items = R.map(r => ({ x: r.t, r }));
   plot($("nSqm"), {
