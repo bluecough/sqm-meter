@@ -213,6 +213,7 @@
         <dt>Humidity</dt><dd id="rh">–</dd>
         <dt>Dew point</dt><dd id="dp">–</dd>
         <dt>Margin to dew</dt><dd id="margin">–</dd>
+        <dt class="wx" hidden title="From Open-Meteo for this location, checked every 10 minutes">Weather nearby</dt><dd class="wx" id="wxNow" hidden>–</dd>
         <dt class="baro" hidden title="Measured at the meter: what APCC and ASCOM want">Station pressure</dt><dd class="baro" id="pStation" hidden>–</dd>
         <dt class="baro" hidden title="Reduced to sea level with the GPS altitude, like a weather report">Sea-level pressure</dt><dd class="baro" id="pSea" hidden>–</dd>
         <dt class="baro" hidden title="Change over the last 3 hours">Pressure trend</dt><dd class="baro" id="pTrend" hidden>–</dd>
@@ -256,12 +257,14 @@
           <button>Use</button>
         </form>
       </details>
+      <label class="row" style="gap:8px"><input type="checkbox" id="wxOn" checked>
+        Check nearby weather online (Open-Meteo), so rain isn't mistaken for dew</label>
       <form id="fNtp" class="row">
         <label>NTP server <input name="server" placeholder="pool.ntp.org" style="width:12em"></label>
         <button>Save and check</button>
       </form>
       <p class="hint">The ZIP location is used whenever the GPS has no fix: for night boundaries and for
-        twilight and the Moon in Trends. Time is checked against GPS when it has a fix, then NTP, then
+        twilight and the Moon in Trends. The weather lookup sends the location rounded to about 1 km. Time is checked against GPS when it has a fix, then NTP, then
         a web server's clock, then this computer's clock; the board clock is used as is while it
         agrees to within 2 s.</p>
       <div id="lt-msg"></div>
@@ -570,8 +573,19 @@ async function refresh() {
     $("dp").textContent = e.dewpoint_f == null ? "–" : `${toT(e.dewpoint_c).toFixed(1)} ${TU()}`;
     $("margin").textContent = e.dew_margin_c == null ? "–" : `${dT(e.dew_margin_c).toFixed(1)} ${TU()}`;
     $("envAge").textContent = e.available ? age(e.age_s) : "–";
-    $("dewTag").textContent = !e.available ? "no data" : !e.ok ? "not detected" : e.dew_risk ? "dew risk" : "dry";
-    $("dewTag").className = "tag " + (e.ok && !e.dew_risk ? "good" : "warn");
+    const w = d.weather || {}, wk = !!w.known;
+    const wet = wk && (w.raining || w.snowing) ? (w.snowing ? "snowing" : "raining")
+      : wk && w.hours_since_rain != null && (e.dew_risk || e.rh >= 85) ? "wet after rain" : null;
+    $("dewTag").textContent = !e.available ? "no data" : !e.ok ? "not detected" : wet || (e.dew_risk ? "dew risk" : "dry");
+    $("dewTag").className = "tag " + (e.ok && !e.dew_risk && !wet ? "good" : "warn");
+    for (const el of document.querySelectorAll(".wx")) el.hidden = !w.enabled;
+    const mm = v => TU() === "°F" ? `${(v / 25.4).toFixed(2)} in` : `${v.toFixed(1)} mm`;
+    $("wxNow").textContent = !w.enabled ? "–" : !wk ? (w.error ? `unavailable (${w.error})` : "checking…")
+      : [w.description[0].toUpperCase() + w.description.slice(1),
+         w.raining || w.snowing ? null : w.hours_since_rain != null ? `rain ${w.hours_since_rain < 1 ? "<1" : Math.round(w.hours_since_rain)} h ago` : null,
+         `${mm(w.precip_6h_mm)} past 6 h`, w.cloud_cover != null ? `${w.cloud_cover}% cloud` : null].filter(Boolean).join(" · ");
+    const wxBox = $("wxOn");
+    if (wxBox && document.activeElement !== wxBox) wxBox.checked = w.enabled !== false;
     const b = d.pressure || {}, us = TU() === "°F";      // inches of mercury with °F, hPa with °C
     for (const el of document.querySelectorAll(".baro")) el.hidden = !b.available;
     const pr = (hpa, inhg, dec) => hpa == null ? "–" : us ? `${inhg.toFixed(dec)} inHg` : `${hpa.toFixed(1)} hPa`;
@@ -778,6 +792,13 @@ $("locClear").onclick = () => arm($("locClear"), "Clear", "Click again", async (
   try { await api("/api/location/clear", {}); ltMsg("ZIP / coordinates cleared.", true); refresh(); loadTrends(); }
   catch (e) { ltMsg(e.message); }
 });
+$("wxOn").onchange = async ev => {
+  try {
+    await api("/api/settings/weather", { enabled: ev.target.checked });
+    ltMsg(ev.target.checked ? "Weather lookup on: the first answer takes a few seconds." : "Weather lookup off.", true);
+    setTimeout(refresh, 4000);
+  } catch (e) { ltMsg(e.message); }
+};
 $("fNtp").onsubmit = async ev => {
   ev.preventDefault(); ltMsg("Checking NTP…", true);
   try {

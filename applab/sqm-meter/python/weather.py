@@ -1,0 +1,114 @@
+"""Nearby weather from Open-Meteo (free, no API key), so the meter can tell rain from dew.
+
+The humidity sensor can't tell whether the air is near saturation because dew is forming or
+because it's raining. This asks Open-Meteo every 10 minutes for the current weather and the last
+six hours of precipitation at the meter's location. Open-Meteo blends weather models with recent
+observations (radar-based nowcasts in North America), so it can miss a light local shower, but
+it reliably knows rain that has fallen over the area.
+
+The location is rounded to 0.01 degrees (about 1 km) before it is sent. Turn the lookup off
+with POST /api/settings/weather {"enabled": false}.
+"""
+import json, threading, time, urllib.error, urllib.parse, urllib.request
+
+URL = "https://api.open-meteo.com/v1/forecast"
+POLL_S = 600              # every 10 minutes
+RETRY_S = 120             # after a failure
+MAX_AGE_S = 45 * 60       # older than this and the answer isn't trusted
+RAIN_NOW_MM = 0.1         # precipitation in the last 15 minutes that counts as "raining"
+RAIN_HOUR_MM = 0.2        # an hour with at least this much counts as "it rained"
+PAST_H = 6
+
+# WMO weather codes as Open-Meteo reports them
+_CODES = {0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "overcast", 45: "fog", 48: "freezing fog",
+          51: "light drizzle", 53: "drizzle", 55: "heavy drizzle", 56: "freezing drizzle", 57: "freezing drizzle",
+          61: "light rain", 63: "rain", 65: "heavy rain", 66: "freezing rain", 67: "freezing rain",
+          71: "light snow", 73: "snow", 75: "heavy snow", 77: "snow grains",
+          80: "light showers", 81: "showers", 82: "heavy showers", 85: "snow showers", 86: "heavy snow showers",
+          95: "thunderstorms", 96: "thunderstorms with hail", 99: "thunderstorms with hail"}
+WET = set(range(51, 68)) | {80, 81, 82, 95, 96, 99}
+SNOW = {71, 73, 75, 77, 85, 86}
+FOG = {45, 48}
+
+
+class Weather:
+    def __init__(self, site, enabled, now=time.time):
+        """site() -> (lat, lon, source) or None; enabled() -> bool; now() -> wall-clock seconds."""
+        self.site, self.enabled, self.now = site, enabled, now
+        self.lock = threading.Lock()
+        self.data, self.error, self.fetched, self.key = None, None, 0.0, None
+        self.wake = threading.Event()
+
+    def start(self):
+        threading.Thread(target=self._loop, daemon=True).start()
+
+    def refresh(self):
+        self.wake.set()
+
+    def _loop(self):
+        time.sleep(20)                      # let GPS / settings settle after start-up
+        while True:
+            wait = POLL_S
+            if self.enabled():
+                try:
+                    self._fetch()
+                except Exception as e:      # never let the network take the app down
+                    with self.lock:
+                        self.error = f"{type(e).__name__}: {e}"
+                    wait = RETRY_S
+            self.wake.wait(wait)
+            self.wake.clear()
+
+    def _fetch(self):
+        s = self.site()
+        if not s:
+            with self.lock:
+                self.error = "no location yet"
+            return
+        lat, lon = round(s[0], 2), round(s[1], 2)
+        q = urllib.parse.urlencode({
+            "latitude": lat, "longitude": lon,
+            "current": "precipitation,rain,showers,snowfall,weather_code,cloud_cover",
+            "hourly": "precipitation", "past_hours": PAST_H, "forecast_hours": 1,
+            "timezone": "GMT", "timeformat": "unixtime"})
+        req = urllib.request.Request(f"{URL}?{q}", headers={"User-Agent": "sqm-meter"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            d = json.load(r)
+        cur, hr = d["current"], d.get("hourly", {})
+        now = self.now()
+        # hourly values are the total for the hour *ending* at that time; keep the finished hours
+        hours = [(t, p or 0.0) for t, p in zip(hr.get("time", []), hr.get("precipitation", []))
+                 if t <= now + 300 and t > now - PAST_H * 3600 - 300]
+        wet_hours = [t for t, p in hours if p >= RAIN_HOUR_MM]
+        with self.lock:
+            self.data = {"t_obs": cur.get("time"), "code": cur.get("weather_code"),
+                         "precip_mm": cur.get("precipitation"), "snow_cm": cur.get("snowfall"),
+                         "cloud_cover": cur.get("cloud_cover"),
+                         "past_mm": round(sum(p for _, p in hours), 2),
+                         "last_wet_t": max(wet_hours) if wet_hours else None,
+                         "lat": lat, "lon": lon}
+            self.fetched, self.error = now, None
+
+    def view(self):
+        """What the rest of the app uses. 'known' is False when the answer is missing or too old."""
+        if not self.enabled():
+            return {"enabled": False, "known": False}
+        with self.lock:
+            d, err, fetched = self.data, self.error, self.fetched
+        now = self.now()
+        if not d:
+            return {"enabled": True, "known": False, "error": err or "waiting for the first lookup"}
+        age = now - fetched
+        code = d["code"]
+        p = d["precip_mm"] or 0.0
+        snowing = code in SNOW or (d["snow_cm"] or 0) > 0
+        raining = not snowing and (code in WET or p >= RAIN_NOW_MM)
+        since = None if d["last_wet_t"] is None else max(0.0, (now - d["last_wet_t"]) / 3600)
+        return {"enabled": True, "known": age <= MAX_AGE_S, "source": "Open-Meteo",
+                "age_s": round(age), "error": err,
+                "code": code, "description": _CODES.get(code, "unknown"),
+                "raining": raining, "snowing": snowing, "fog": code in FOG,
+                "precip_15min_mm": p, "precip_6h_mm": d["past_mm"],
+                "rained_recently": raining or since is not None,
+                "hours_since_rain": None if raining else (round(since, 1) if since is not None else None),
+                "cloud_cover": d["cloud_cover"]}

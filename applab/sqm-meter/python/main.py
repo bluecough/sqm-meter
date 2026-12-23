@@ -8,6 +8,7 @@ calibration (zero point, offset, dark), keeps history, logs CSV, and serves:
   GET  /api/sqm                   sky brightness (calibrated mag/arcsec^2)
   GET  /api/tsl2591               latest raw TSL2591 frame + lux
   GET  /api/environment           Modulino Thermo temperature / humidity / dew point
+  GET  /api/weather               nearby rain / snow / fog / cloud from Open-Meteo (tells rain from dew)
   GET  /api/history?hours=6       SQM + environment history
   GET  /api/calibration           calibration state
   POST /api/calibration/reference {"reference": 20.85, "minutes": 10}
@@ -30,6 +31,7 @@ calibration (zero point, offset, dark), keeps history, logs CSV, and serves:
                                   what = all | sky | weather | dew | gps | time | tonight, units = us | metric
                                   (default: the °F / °C choice on the web page)
   POST /api/settings/units        {"unit": "C"}   temperature units for the page and Siri
+  POST /api/settings/weather      {"enabled": false}  stop the Open-Meteo lookup
   GET  /api/time                  clock status: GPS / NTP offsets, correction in use
   POST /api/time/ntp              {"server": "pool.ntp.org"}  set server ('' = off) and check now
   GET  /api/location              location in use (GPS fix, ZIP / manual, or last GPS)
@@ -56,6 +58,7 @@ import alpaca
 import mcp_server as mcp
 import trends
 import timesrc
+import weather
 from gps import GPS
 
 PORT = int(os.environ.get("SQM_PORT", "5001"))
@@ -104,7 +107,8 @@ SETTING_DEFAULTS = {"retention_days": 0,
                     "latitude": None, "longitude": None,            # last GPS position
                     "manual": None,                                  # {zip, place, lat, lon} fallback
                     "ntp_server": "pool.ntp.org",
-                    "temp_unit": "F"}                                # web page and Siri: "F" or "C"
+                    "temp_unit": "F",                                # web page and Siri: "F" or "C"
+                    "weather_lookup": True}                          # ask Open-Meteo about rain
 
 def load_settings():
     try:
@@ -121,6 +125,7 @@ def save_settings():
 
 settings = load_settings()
 CLOCK = timesrc.Clock(gps, lambda: settings.get("ntp_server", ""))
+WX = weather.Weather(lambda: current_site(), lambda: bool(settings.get("weather_lookup", True)), wallclock)
 
 
 # ---------------------------------------------------------------- location
@@ -766,6 +771,28 @@ def clear_sky_reference():
         return None
     return vals[min(len(vals) - 1, int(round(0.75 * (len(vals) - 1))))]
 
+def _ago(h):
+    return ("within the last hour" if h < 1 else "about an hour ago" if round(h) == 1
+            else f"about {round(h)} hours ago")
+
+def wet_state():
+    """('falling', phrase) while it rains or snows nearby, ('recent', phrase) when it rained in the
+    last 6 hours, else (None, None). From Open-Meteo; (None, None) when that's off or out of date."""
+    w = WX.view()
+    if not w.get("known"):
+        return None, None
+    if w["snowing"]:
+        return "falling", f"Open-Meteo reports {w['description']} nearby"
+    if w["raining"]:
+        return "falling", f"Open-Meteo reports {w['description']} nearby"
+    if w["hours_since_rain"] is not None:
+        return "recent", f"It rained {_ago(w['hours_since_rain'])}"
+    return None, None
+
+def fog_reported():
+    w = WX.view()
+    return bool(w.get("known") and w.get("fog"))
+
 def say_sky():
     t, q, now = view_tsl(), view_sqm(), wallclock()
     st = sky_state()
@@ -817,7 +844,15 @@ def say_sky():
             if abs(d) >= 0.1:
                 out += f" That's {abs(d):.1f} {'darker' if d > 0 else 'brighter'} than half an hour ago."
     e = view_env()
-    if e.get("ok") and not e.get("stale"):
+    wet, phrase = wet_state()
+    humid = e.get("ok") and not e.get("stale") and (e.get("dew_risk") or (e.get("rh") or 0) >= 97)
+    if wet == "falling":
+        out += f" {phrase}, so the window is wet and the reading isn't reliable."
+    elif wet == "recent" and humid:
+        out += f" {phrase} and the air is still damp, so the window may be wet, which would make the sky read brighter."
+    elif fog_reported():
+        out += " Fog is reported nearby, which makes the sky read brighter."
+    elif e.get("ok") and not e.get("stale"):
         if e.get("rh") is not None and e["rh"] >= 97:
             out += " Humidity is near 100 percent, so there may be fog or dew on the window."
         elif e.get("dew_risk"):
@@ -826,18 +861,29 @@ def say_sky():
         out += " The meter isn't calibrated yet."
     return out
 
-def say_weather(metric=False):
+def say_weather(metric=False, wet_said=False):
     e = view_env()
     if not e.get("available") or not e.get("ok") or e.get("stale"):
         return "The temperature sensor has no recent reading."
     t, td = (e["temp_c"], e["dewpoint_c"]) if metric else (e["temp_f"], e["dewpoint_f"])
     unit = lambda v: ("degree" if round(v) in (1, -1) else "degrees") + (" Celsius" if metric else "")
     out = f"It's {t:.0f} {unit(t)} with {e['rh']:.0f} percent humidity."
+    wet, phrase = wet_state()
+    if wet_said:                      # the sky sentence already said it's raining
+        wet = "said"
     if td is not None:
         out += f" The dew point is {td:.0f} {unit(td)}."
+    m = None if td is None else (e["dew_margin_c"] if metric else e["dew_margin_c"] * 9 / 5)
+    if wet == "falling":
+        out += f" {phrase}, so expect wet optics" + (", and that's why the humidity is high." if e["rh"] >= 85 else ".")
+    elif wet == "recent":
+        out += f" {phrase}, so things are still wet from the rain."
         if e["dew_risk"]:
-            m = e["dew_margin_c"] if metric else e["dew_margin_c"] * 9 / 5
-            out += f" Dew is likely: the temperature is only {m:.1f} degrees above the dew point."
+            out += f" With the temperature only {m:.1f} degrees above the dew point, they won't dry out soon."
+    elif wet != "said" and td is not None and e["dew_risk"]:
+        out += f" Dew is likely: the temperature is only {m:.1f} degrees above the dew point."
+    if fog_reported() and wet != "said":
+        out += " Fog is reported nearby."
     b = view_baro()
     if b.get("ok") and b.get("station_hpa") is not None:
         if b.get("sea_level_hpa") is not None:
@@ -859,7 +905,14 @@ def say_dew(metric=False):
     deg = lambda v: "degree" if v in (1, -1) else "degrees"
     out = (f"Humidity is {e['rh']:.0f} percent. The dew point is {td} {deg(td)}, "
            f"{gap} {deg(gap)} below the air temperature of {t}.")
-    if e["dew_risk"]:
+    wet, phrase = wet_state()
+    if wet == "falling":
+        out += (f" {phrase}, so the optics will be wet from the {'snow' if 'snow' in phrase else 'rain'}"
+                " whatever the dew point says.")
+    elif wet == "recent":
+        out += f" {phrase}, " + ("and with the dew point that close, wet surfaces won't dry out soon."
+                                 if e["dew_risk"] else "so surfaces may still be wet.")
+    elif e["dew_risk"]:
         out += " That's close: expect dew on the optics."
     elif e["dew_margin_c"] < 5:
         out += " Keep an eye on it."
@@ -897,7 +950,10 @@ def say(what, metric=False):
              "tonight": say_tonight}
     if what in parts:
         return parts[what]()
-    return " ".join(f() for f in (say_sky, lambda: say_weather(metric), lambda: say_gps(metric)))
+    sky = say_sky()
+    said = any(w in sky for w in ("Open-Meteo reports", "It rained", "Fog is reported", "Dew may be forming",
+                                  "Humidity is near 100"))
+    return " ".join((sky, say_weather(metric, wet_said=said), say_gps(metric)))
 
 def view_history(hours):
     since = wallclock() - hours * 3600
@@ -1150,11 +1206,18 @@ def act_logs_retention(body):
     apply_retention()
     return {"retention_days": days}
 
+def act_weather(body):
+    settings["weather_lookup"] = bool(body.get("enabled", True))
+    save_settings()
+    WX.refresh()
+    return {"weather": WX.view()}
+
 def act_zip(body):
     m = zip_lookup(body.get("zip", ""))          # network: outside the main lock
     with lock:
         settings["manual"] = m
         save_settings()
+    WX.refresh()
     return site_view()
 
 def act_manual(body):
@@ -1202,6 +1265,7 @@ NOLOCK = {"/api/time/browser": act_browser_time, "/api/location/zip": act_zip, "
 
 ACTIONS = {"/api/calibration/reference": act_reference,
            "/api/settings/units": act_units,
+           "/api/settings/weather": act_weather,
            "/api/logs/delete": act_logs_delete,
            "/api/logs/delete_older": act_logs_older,
            "/api/logs/retention": act_logs_retention,
@@ -1267,6 +1331,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(CLOCK.status())
         if p == "/api/location":
             return self._json(site_view())
+        if p == "/api/weather":
+            return self._json(WX.view())
         if p == "/api/trends":
             n = int(parse_qs(u.query).get("nights", ["30"])[0])
             return self._json(view_trends(max(0, n)))
@@ -1368,7 +1434,7 @@ class Handler(BaseHTTPRequestHandler):
 def view_current():
     """Everything the web page's top cards show (lock held)."""
     return {"sqm": view_sqm(), "tsl2591": view_tsl(),
-            "environment": view_env(), "pressure": view_baro(), "gps": gps.view(),
+            "environment": view_env(), "pressure": view_baro(), "weather": WX.view(), "gps": gps.view(),
             "calibration": cal_summary(), "utc": utc(),
             "time": CLOCK.status(), "location": site_view(),
             "temp_unit": settings.get("temp_unit", "F"),
@@ -1440,7 +1506,7 @@ def mcp_say(a):
 
 MCP = mcp.Server({
     "get_current": ("Live readings: sky brightness (mag/arcsec², Bortle, uncertainty), the TSL2591 light "
-                    "sensor, temperature, humidity, dew point, pressure (if a BMP388 is fitted), GPS fix, "
+                    "sensor, temperature, humidity, dew point, pressure (if a BMP388 is fitted), nearby rain / snow / fog / cloud cover from Open-Meteo, GPS fix, "
                     "clock status, location in use and a short calibration summary.",
                     mcp.obj(), mcp_current),
     "get_tonight": ("Tonight's sunset, civil/nautical/astronomical twilight, sunrise, moonrise/moonset, the "
@@ -1501,6 +1567,7 @@ def _ephem_then_warm():
     view_trends(0)                       # then warm the per-night cache for Trends / History
 threading.Thread(target=_ephem_then_warm, daemon=True).start()
 threading.Thread(target=housekeeping, daemon=True).start()
+WX.start()
 Bridge.provide("nmea", gps.feed)
 Bridge.provide("tsl_frame", on_tsl_frame)
 Bridge.provide("env_update", on_env_update)

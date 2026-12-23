@@ -34,6 +34,7 @@ applab/sqm-meter/        the Arduino App Lab app — copy this folder to the boa
     ├── trends.py        night summaries, Sun and Moon positions
     ├── requirements.txt Skyfield + the JPL DE421 ephemeris (App Lab installs these)
     ├── timesrc.py       clock check: GPS time first, NTP as the backup
+    ├── weather.py       nearby rain / snow / fog from Open-Meteo, to tell rain from dew
     └── index.html
 cad/
 ├── sqm_case.py          parametric enclosure (generates the case STLs)
@@ -230,7 +231,7 @@ sudo nmcli device wifi connect "SSID" password "PASSWORD"
 
 | Port | What |
 |---|---|
-| 5001 | Web UI; `/api/current`, `/api/sqm`, `/api/tsl2591`, `/api/environment`, `/api/gps`, `/api/history?hours=6`, `/csv` (tonight's log), `/api/logs`, `/logs/<file>`, `/api/trends`, `/api/night` |
+| 5001 | Web UI; `/api/current`, `/api/sqm`, `/api/tsl2591`, `/api/environment`, `/api/weather`, `/api/gps`, `/api/history?hours=6`, `/csv` (tonight's log), `/api/logs`, `/logs/<file>`, `/api/trends`, `/api/night` |
 | 11111 | ASCOM Alpaca ObservingConditions: SkyQuality, SkyBrightness, Temperature, Humidity, DewPoint, Pressure (with a BMP388); `GPS.Position` and `SQM.Reading` actions |
 | 32227/udp | Alpaca discovery |
 | 10110 | Raw NMEA over TCP (map to a virtual COM port for N.I.N.A. etc.) |
@@ -403,7 +404,7 @@ quality, Bortle class):
 
 | URL | Example |
 |---|---|
-| `http://<board-ip>:5001/api/say?what=sky` | "The sky is 21.35 magnitudes per square arcsecond, about Bortle 3…" It follows the conditions: by day "It's daytime… Sunset is at 4:30 PM", in twilight "It's nautical twilight, so the sky is still darkening…", with the Moon up "The Moon is up and 80 percent lit, which brightens the sky", and it warns when the sky is well brighter than your usual clear Moon-free nights (probably cloud), when readings are jumping around (passing cloud), and when dew or fog is likely on the window |
+| `http://<board-ip>:5001/api/say?what=sky` | "The sky is 21.35 magnitudes per square arcsecond, about Bortle 3…" It follows the conditions: by day "It's daytime… Sunset is at 4:30 PM", in twilight "It's nautical twilight, so the sky is still darkening…", with the Moon up "The Moon is up and 80 percent lit, which brightens the sky", and it warns when the sky is well brighter than your usual clear Moon-free nights (probably cloud), when readings are jumping around (passing cloud), and when dew or fog is likely on the window, or when it's raining or rained recently (see [Rain or dew](#rain-or-dew)) |
 | `…/api/say?what=weather` | "It's 38 degrees with 88 percent humidity. The dew point is 34 degrees… The barometer reads 30.02 inches and falling." (barometer only with a BMP388) |
 | `…/api/say?what=dew` | "Humidity is 88 percent. The dew point is 34 degrees, 4 degrees below the air temperature of 38…" |
 | `…/api/say?what=gps` | "GPS has a 3D fix with 9 satellites, at 40.75 degrees north…" |
@@ -525,6 +526,34 @@ curl -X POST -H "Content-Type: application/json" -d '{"zip":"10001"}' http://<bo
 curl -X POST -H "Content-Type: application/json" -d '{"server":"pool.ntp.org"}' http://<board-ip>:5001/api/time/ntp
 curl http://<board-ip>:5001/api/time
 ```
+
+## Rain or dew
+
+The humidity sensor can't tell dew from rain: either way the air is close to saturated. So every
+10 minutes the board asks [Open-Meteo](https://open-meteo.com) (free, no account or key) for the
+weather at its location: the current weather, cloud cover, and how much rain fell in the last 6
+hours. Then:
+
+- The Environment card shows **Weather nearby** (for example "Light rain · 0.08 in past 6 h ·
+  100% cloud"), and its tag reads **raining**, **snowing** or **wet after rain** in place of
+  **dew risk** when that's the reason for the humidity.
+- Siri and the MCP `say` tool say "Open-Meteo reports light rain nearby, so expect wet optics"
+  or "It rained about 2 hours ago, so things are still wet from the rain" in place of "Dew is
+  likely". At night the sky sentence warns that a wet window makes the reading unreliable.
+- With no answer for 45 minutes (no internet, service down) it falls back to the dew wording.
+
+Open-Meteo blends weather models with recent observations (radar-based nowcasts in North
+America), so it can miss a brief local shower. The location is rounded to 0.01° (about 1 km)
+before it's sent. Turn the lookup off with the **Check nearby weather online** box on the
+Location and time card, or:
+
+```bash
+curl -X POST -H "Content-Type: application/json" -d '{"enabled":false}' http://<board-ip>:5001/api/settings/weather
+curl http://<board-ip>:5001/api/weather
+```
+
+The HomeKit **Dew Risk** sensor still goes by the humidity alone, because wet optics need
+attention whether the water came from dew or rain.
 
 ## Trends
 
