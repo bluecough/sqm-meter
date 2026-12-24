@@ -644,7 +644,9 @@ only available through its paid Pro API. The alert carries a link to Astrospheri
 for the location in use so you can check its cloud, seeing and transparency maps.
 
 **MQTT.** Enter the broker's address, port (1883, or 8883 with TLS), username, password and a
-topic (`sqm/alerts/clear-sky` by default). The board publishes once at QoS 1, not retained.
+topic (`sqm/alerts/clear-sky` by default). The board publishes once at QoS 1, not retained. Use the broker's IP address if you can: the
+app runs in a container that can't look up `.local` names the usual way, so for those it asks
+on the LAN itself (multicast DNS), which works only if the container can reach it.
 The message is JSON by default:
 
 ```json

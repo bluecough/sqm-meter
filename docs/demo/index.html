@@ -597,7 +597,7 @@
       <div class="alcols">
         <fieldset>
           <legend><label class="chk"><input type="checkbox" name="mqtt"> MQTT</label></legend>
-          <label>Broker <input name="host" placeholder="broker IP or hostname" autocomplete="off"></label>
+          <label>Broker <input name="host" placeholder="IP address, e.g. 192.168.1.20" autocomplete="off"></label>
           <div class="row"><label>Port <input name="port" type="number" min="1" max="65535" style="width:6em"></label>
             <label class="chk"><input type="checkbox" name="tls"> TLS</label></div>
           <label>Username <input name="user" autocomplete="off"></label>
@@ -1931,23 +1931,26 @@ async function loadAlert() {
   f.po_token.placeholder = a.has_po_token ? "saved (leave blank to keep)" : "";
   f.po_user.placeholder = a.has_po_user ? `saved ${a.po_user} (leave blank to keep)` : "";
 }
-$("fAlert").onsubmit = async ev => {
-  ev.preventDefault();
-  const f = ev.target.elements, body = {};
+async function alSave() {                       // true when saved
+  const f = $("fAlert").elements, body = {};
   for (const k of ["enabled", "mqtt", "tls", "pushover"]) body[k] = f[k].checked;
   for (const k of ["host", "user", "topic", "after", "format"]) body[k] = f[k].value.trim();
   for (const k of ["port", "max_cloud", "min_hours", "po_priority"]) body[k] = +f[k].value;
   for (const k of ["password", "po_token", "po_user"]) if (f[k].value) body[k] = f[k].value;
-  if (body.mqtt && !body.host) return alMsgSet("Enter the MQTT broker's address, or untick MQTT.");
-  if (body.pushover && !f.po_token.placeholder && !f.po_token.value) return alMsgSet("Enter the Pushover application token, or untick Pushover.");
-  if (body.pushover && !f.po_user.placeholder && !f.po_user.value) return alMsgSet("Enter your Pushover user key, or untick Pushover.");
+  const no = t => (alMsgSet(t), false);
+  if (body.mqtt && !body.host) return no("Enter the MQTT broker's address, or untick MQTT.");
+  if (body.pushover && !f.po_token.placeholder && !f.po_token.value) return no("Enter the Pushover application token, or untick Pushover.");
+  if (body.pushover && !f.po_user.placeholder && !f.po_user.value) return no("Enter your Pushover user key, or untick Pushover.");
   try {
     await api("/api/settings/alert", body);
     for (const k of ["password", "po_token", "po_user"]) f[k].value = "";
     alMsgSet("Saved.", true); loadAlert();
-  } catch (e) { alMsgSet(e.message); }
-};
+    return true;
+  } catch (e) { return no(e.message); }
+}
+$("fAlert").onsubmit = ev => { ev.preventDefault(); alSave(); };
 $("alTest").onclick = async () => {
+  if (!(await alSave())) return;                // test what's on screen
   alMsgSet("Sending…", true);
   try {
     const r = (await api("/api/alert/test", {})).result;
@@ -1955,7 +1958,7 @@ $("alTest").onclick = async () => {
     const bad = Object.entries(r.failed || {});
     alMsgSet(`Test sent by ${r.sent.map(c => names[c]).join(" and ")}.` + (bad.length ? ` Failed: ${bad.map(([k, e]) => `${names[k]} (${e})`).join("; ")}` : ""), !bad.length);
     loadAlert();
-  } catch (e) { alMsgSet(e.message + " Save first if you just changed the settings."); }
+  } catch (e) { alMsgSet(e.message); }
 };
 loadAlert(); setInterval(loadAlert, 120000);
 

@@ -181,6 +181,22 @@ class Weather:
                        "aod": cur.get("aerosol_optical_depth"), "dust": cur.get("dust")}
             self.aq_fetched, self.aq_error = self.now(), None
 
+    def cloud_status(self):
+        """Why there's no cloud forecast, in words (None when there is one)."""
+        if not self.enabled():
+            return "turn on 'Check nearby weather online' (Backup location and time card)"
+        with self.lock:
+            d, err, fetched = self.data, self.error, self.fetched
+        if err:
+            return f"Open-Meteo lookup failed: {err} (retrying every {RETRY_S // 60} min)"
+        if not d:
+            return "waiting for the first Open-Meteo lookup (about 20 s after the app starts)"
+        if self.now() - fetched > MAX_AGE_S:
+            return f"last Open-Meteo lookup was {(self.now() - fetched) / 3600:.1f} h ago"
+        if not d.get("clouds"):
+            return "Open-Meteo's reply had no hourly cloud cover"
+        return None
+
     def cloud_forecast(self):
         """[(t, total %, low, mid, high)] hourly from the last lookup, or [] when unknown/old."""
         if not self.enabled():

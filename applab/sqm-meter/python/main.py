@@ -1381,7 +1381,7 @@ def alert_verdict(now=None):
         return {"ok": False, "error": tn["error"]}
     fc = WX.cloud_forecast()
     if not fc:
-        return {"ok": False, "error": "no cloud forecast yet (Open-Meteo, checked hourly)"}
+        return {"ok": False, "error": WX.cloud_status() or "no cloud forecast yet"}
     v = alerts.evaluate([(t, cl) for t, cl, *_ in fc], tn.get("dark") or [], now,
                         float(c["max_cloud"]), float(c["min_hours"]))
     v.update(ok=True, night=tn.get("night"), moon_illum=tn.get("moon_illum"),

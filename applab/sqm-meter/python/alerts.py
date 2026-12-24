@@ -55,6 +55,81 @@ def _read_packet(sock):
     return head[0], data
 
 
+def _mdns_name(buf, i):
+    """Read a (possibly compressed) DNS name at buf[i]. Returns (name, index after it)."""
+    labels, end, hops = [], None, 0
+    while True:
+        n = buf[i]
+        if n & 0xC0 == 0xC0:                      # pointer
+            if end is None:
+                end = i + 2
+            i = ((n & 0x3F) << 8) | buf[i + 1]
+            hops += 1
+            if hops > 20:
+                raise ValueError("DNS name loop")
+            continue
+        if n == 0:
+            return ".".join(labels), (end if end is not None else i + 1)
+        labels.append(buf[i + 1:i + 1 + n].decode("utf-8", "replace"))
+        i += 1 + n
+
+def mdns_lookup(name, timeout=2.0):
+    """IPv4 address for a .local name by asking on the LAN (multicast DNS), or None.
+    For when the system resolver can't (the App Lab container has no mDNS support)."""
+    name = name.rstrip(".")
+    q = struct.pack("!6H", 0, 0, 1, 0, 0, 0)
+    q += b"".join(bytes([len(l)]) + l.encode() for l in name.split(".")) + b"\0"
+    q += struct.pack("!2H", 1, 0x8001)            # type A, class IN with "unicast reply please"
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+        s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 1)
+        s.settimeout(0.5)
+        deadline = time.time() + timeout
+        tries = 0
+        while time.time() < deadline:
+            if tries < 3:
+                s.sendto(q, ("224.0.0.251", 5353))
+                tries += 1
+            try:
+                buf, _ = s.recvfrom(9000)
+            except socket.timeout:
+                continue
+            try:
+                _, flags, qd, an, ns, ar = struct.unpack("!6H", buf[:12])
+                i = 12
+                for _ in range(qd):
+                    _, i = _mdns_name(buf, i)
+                    i += 4
+                for _ in range(an + ns + ar):
+                    rname, i = _mdns_name(buf, i)
+                    rtype, _, _, rlen = struct.unpack("!2HIH", buf[i:i + 10])
+                    i += 10
+                    if rtype == 1 and rlen == 4 and rname.lower().rstrip(".") == name.lower():
+                        return socket.inet_ntoa(buf[i:i + 4])
+                    i += rlen
+            except (ValueError, IndexError, struct.error):
+                continue
+        return None
+    except OSError:
+        return None
+    finally:
+        s.close()
+
+def resolve_host(host):
+    """Host name or IP to connect to. .local names fall back to our own mDNS lookup."""
+    try:
+        socket.getaddrinfo(host, None, socket.AF_INET)
+        return host
+    except socket.gaierror:
+        if not host.lower().rstrip(".").endswith(".local"):
+            raise OSError(f"can't find {host}: check the spelling")
+    ip = mdns_lookup(host)
+    if ip:
+        return ip
+    raise OSError(f"can't find {host}: no device answered for that name on the LAN (check the spelling), "
+                  "or the app's container can't reach mDNS. Enter the broker's IP address instead")
+
 def mqtt_publish(host, port, topic, payload, user=None, password=None, client_id="sqm-meter",
                  qos=1, retain=False, tls=False, timeout=8.0):
     """Publish one message and disconnect. Raises with a readable message on failure."""
@@ -63,7 +138,8 @@ def mqtt_publish(host, port, topic, payload, user=None, password=None, client_id
     if not topic or any(c in topic for c in "#+"):
         raise ValueError("the topic must be set and can't contain # or +")
     payload = payload.encode() if isinstance(payload, str) else payload
-    sock = socket.create_connection((host, int(port)), timeout=timeout)
+    addr = resolve_host(host)
+    sock = socket.create_connection((addr, int(port)), timeout=timeout)
     try:
         if tls:
             sock = ssl.create_default_context().wrap_socket(sock, server_hostname=host)
