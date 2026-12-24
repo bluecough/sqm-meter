@@ -160,6 +160,9 @@
   .alertc .hint { color: var(--dim); font-size: 12px; margin: 0; }
   .alertc .alhours { font-size: 12px; color: var(--dim); margin: 6px 0 0; font-variant-numeric: tabular-nums; }
   #alMsg { min-height: 1.2em; font-size: 13px; } #alMsg.err { color: var(--bad); } #alMsg.ok { color: var(--good); }
+  .card.fold h2 { flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+  .card.fold h2 > .row { gap: 6px; justify-content: flex-end; }
+  .card.fold h2 .tag { white-space: nowrap; }
   .foldbtn { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; color: inherit;
              font: inherit; letter-spacing: inherit; text-transform: inherit; }
   .foldbtn::before { content: "▾"; display: inline-block; transition: transform .15s; }
@@ -437,7 +440,8 @@
   </section>
 
   <section class="card fold" id="calCard" data-fold="cal">
-    <h2><button type="button" class="foldbtn" aria-expanded="true" aria-controls="calCard">Calibration</button></h2>
+    <h2><button type="button" class="foldbtn" aria-expanded="true" aria-controls="calCard">Calibration</button>
+      <span class="row"><span id="cDarkTag" class="tag" title="Dark level">–</span><span id="cCalTag" class="tag" title="Calibration offset">–</span></span></h2>
     <div class="kv" style="margin:0 0 14px;max-width:420px">
       <dt>Applied offset</dt><dd id="cOffset">–</dd>
       <dt>Mode</dt><dd id="cMode">–</dd>
@@ -653,6 +657,20 @@ function renderCal(c) {
       ` · fitted from ${dk.n} darks, ${toT(dk.range_c[0]).toFixed(0)} to ${toT(dk.range_c[1]).toFixed(0)} ${TU()}` +
       (dk.doubling_c ? `, doubles every ${dT(dk.doubling_c).toFixed(1)} ${TU()}` : ", flat") +
       (dk.extrapolated ? " · outside the measured range: a dark at this temperature would help" : "");
+  const tag = (id, text, cls, tip) => { const t = $(id); t.textContent = text; t.className = "tag " + cls; t.title = tip; };
+  tag("cDarkTag", dk.kind === "none" ? "no dark level"
+      : dk.kind === "single" ? `${dk.darks.length} dark${dk.darks.length === 1 ? "" : "s"} · one level`
+      : `${dk.n} darks · fitted${dk.extrapolated ? " · outside range" : ""}`,
+    dk.kind === "none" || dk.extrapolated ? "warn" : dk.kind === "single" ? "" : "good",
+    dk.kind === "none" ? "Cap the tube and measure a dark level"
+      : dk.kind === "single" ? "One dark level at every temperature; measure another a few degrees apart to fit a curve"
+      : dk.extrapolated ? "The current temperature is outside the measured darks" : "Dark level follows temperature");
+  const calibrated = c.mode === "manual" || c.sessions.length > 0;
+  tag("cCalTag", !calibrated ? "not calibrated"
+      : `offset ${(c.offset >= 0 ? "+" : "") + c.offset.toFixed(2)} · ` + (c.mode === "manual" ? "manual"
+        : `${c.sessions.length} session${c.sessions.length === 1 ? "" : "s"}`),
+    calibrated ? "good" : "warn",
+    calibrated ? "Offset applied to every reading" : "Add a session against a reference meter, or set the offset");
   const dtb = $("darks");
   dtb.innerHTML = dk.darks.length ? "" : '<tr><td colspan="5" style="color:var(--dim)">No dark levels yet.</td></tr>';
   for (const d of [...dk.darks].reverse()) {
