@@ -489,9 +489,7 @@
   </section>
   <section class="card logs fold" id="logCard" data-fold="logs">
     <h2><button type="button" class="foldbtn" aria-expanded="true" aria-controls="logCard">Log files</button>
-      <span class="row"><span id="logTotal" class="tag">–</span>
-        <select id="logShow" aria-label="Log files per page"><option value="5" selected>5 per page</option>
-          <option value="50">50 per page</option><option value="0">All</option></select></span></h2>
+      <span class="row"><span id="logNow" class="tag" title="Tonight's log file">–</span><span id="logKeep" class="tag" title="Automatic deletion">–</span><span id="logTotal" class="tag" title="All log files">–</span></span></h2>
     <p>One CSV per night, named for the evening it starts (a night runs from local noon to noon),
       with one averaged row per minute.</p>
     <div class="row">
@@ -505,10 +503,15 @@
         <th>File</th><th class="wide">Night</th><th class="wide">Rows</th><th>Size</th><th class="wide">Last written (UTC)</th><th></th></tr></thead>
       <tbody id="logs"><tr><td colspan="7" style="color:var(--dim)">Loading…</td></tr></tbody>
     </table></div>
-    <div class="row" id="logPager" hidden style="margin-top:8px;font-size:13px;color:var(--dim)">
-      <button id="logPrev" title="Newer files">‹ Newer</button>
-      <span id="logPageTxt"></span>
-      <button id="logNext" title="Older files">Older ›</button>
+    <div class="row" style="margin-top:8px;font-size:13px;color:var(--dim)">
+      <span class="row" id="logPager" hidden>
+        <button id="logPrev" title="Newer files">‹ Newer</button>
+        <span id="logPageTxt"></span>
+        <button id="logNext" title="Older files">Older ›</button>
+      </span>
+      <span class="sp" style="flex:1"></span>
+      <select id="logShow" aria-label="Log files per page"><option value="5" selected>5 per page</option>
+        <option value="50">50 per page</option><option value="0">All</option></select>
     </div>
     <div class="row" style="margin-top:12px">
       <button class="danger" id="delSel" disabled>Delete selected</button>
@@ -1923,6 +1926,20 @@ async function loadLogs() {
   try {
     const d = await api("/api/logs");
     $("logTotal").textContent = `${d.files.length} file${d.files.length === 1 ? "" : "s"} · ${size(d.total_bytes)}`;
+    const cur = d.files.find(f => f.current), now = d.now || Date.now() / 1000;
+    const age = cur ? now - Date.parse(cur.modified) / 1000 : null;
+    const ln = $("logNow");
+    if (!cur) { ln.textContent = "no log tonight"; ln.className = "tag warn"; ln.title = "Nothing written for tonight yet"; }
+    else if (age > 300) {
+      ln.textContent = `not logging · last ${fmtClock(Date.parse(cur.modified) / 1000)}`; ln.className = "tag warn";
+      ln.title = `Tonight's file hasn't been written for ${Math.round(age / 60)} min (one row a minute is normal)`;
+    } else {
+      ln.textContent = `logging${cur.rows != null ? ` · ${cur.rows} row${cur.rows === 1 ? "" : "s"} tonight` : ""}`;
+      ln.className = "tag good"; ln.title = `${cur.name}, last written ${fmtClock(Date.parse(cur.modified) / 1000)}`;
+    }
+    const lk = $("logKeep");
+    lk.textContent = d.retention_days ? `keep ${d.retention_days} day${d.retention_days === 1 ? "" : "s"}` : "keep all";
+    lk.title = d.retention_days ? `Files older than ${d.retention_days} days are deleted automatically` : "Files are never deleted automatically";
     if (document.activeElement !== $("retDays")) $("retDays").value = d.retention_days;
     if (!$("olderDate").value) $("olderDate").value = d.tonight;
     const keep = new Set(selected());
@@ -1931,7 +1948,8 @@ async function loadLogs() {
     logPage = Math.min(Math.max(0, logPage), pages - 1);
     const shown = d.files.slice(logPage * n, logPage * n + n);   // the list comes newest first
     $("logPager").hidden = pages <= 1;
-    $("logPageTxt").textContent = `Page ${logPage + 1} of ${pages} · files ${logPage * n + 1}–${logPage * n + shown.length} of ${d.files.length}`;
+    $("logPageTxt").textContent = `Page ${logPage + 1} of ${pages}`;
+    $("logPageTxt").title = `Files ${logPage * n + 1}–${logPage * n + shown.length} of ${d.files.length}`;
     $("logPrev").disabled = logPage === 0; $("logNext").disabled = logPage >= pages - 1;
     tb.innerHTML = d.files.length ? "" : '<tr><td colspan="7" style="color:var(--dim)">No log files yet.</td></tr>';
     for (const f of shown) {
@@ -2014,6 +2032,7 @@ $("hours").onchange = loadHistory;
 window.addEventListener("resize", () => { drawHistory(); redrawTrends(); });
 
 refresh(); loadHistory(); loadLogs(); loadTrends();
+setInterval(() => { if (!$("logCard").contains(document.activeElement)) loadLogs(); }, 120000);   // keep the logging tag current
 setInterval(refresh, 3000);
 setInterval(loadHistory, 30000);
 setInterval(loadLogs, 60000);

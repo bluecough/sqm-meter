@@ -1703,7 +1703,7 @@ class Handler(BaseHTTPRequestHandler):
                 files = list_logs()
                 return self._json({"files": files, "total_bytes": sum(f["bytes"] for f in files),
                                    "retention_days": settings.get("retention_days", 0),
-                                   "tonight": night_of(wallclock()).isoformat()})
+                                   "tonight": night_of(wallclock()).isoformat(), "now": round(wallclock())})
             if p == "/csv" or p.startswith("/logs/"):
                 name = os.path.basename(night_file(wallclock())) if p == "/csv" else p[len("/logs/"):]
                 path = log_path(name)
