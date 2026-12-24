@@ -16,6 +16,7 @@ import json, threading, time, urllib.error, urllib.parse, urllib.request
 URL = "https://api.open-meteo.com/v1/forecast"
 AQ_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
 JET_AHEAD_H = 12          # hours of the upper-air forecast to look ahead (tonight)
+FORECAST_H = 30           # hourly forecast fetched: covers tonight from an afternoon check
 POLL_S = 3600             # once an hour
 RETRY_S = 120             # after a failure
 MAX_AGE_S = 2.5 * 3600    # older than this (two missed lookups) and the answer isn't trusted
@@ -125,17 +126,18 @@ class Weather:
                 "current": "precipitation,rain,showers,snowfall,weather_code,cloud_cover,"
                            "wind_speed_10m,wind_direction_10m,wind_gusts_10m",
                 "wind_speed_unit": "kmh", "hourly": hourly,
-                "past_hours": PAST_H, "forecast_hours": JET_AHEAD_H,
+                "past_hours": PAST_H, "forecast_hours": FORECAST_H,
                 "timezone": "GMT", "timeformat": "unixtime"})
             req = urllib.request.Request(f"{URL}?{q}", headers={"User-Agent": "sqm-meter"})
             with urllib.request.urlopen(req, timeout=10) as r:
                 return json.load(r)
         try:
-            d = get("precipitation,wind_speed_250hPa,wind_direction_250hPa")
+            d = get("precipitation,cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,"
+                    "wind_speed_250hPa,wind_direction_250hPa")
         except urllib.error.HTTPError as e:
             if e.code != 400:
                 raise
-            d = get("precipitation")         # upper-air wind refused here: keep the rain check working
+            d = get("precipitation,cloud_cover")   # upper-air wind refused here: keep the rest working
         cur, hr = d["current"], d.get("hourly", {})
         now = self.now()
         # hourly values are the total for the hour *ending* at that time; keep the finished hours
@@ -156,6 +158,10 @@ class Weather:
                          "last_wet_t": max(wet_hours) if wet_hours else None,
                          "jet_kmh": jet_now[1] if jet_now else None, "jet_dir": jet_now[2] if jet_now else None,
                          "jet_max_kmh": max(ahead) if ahead else None,
+                         "clouds": [(t, c, lo, mi, hi) for t, c, lo, mi, hi in zip(
+                             hr.get("time", []), hr.get("cloud_cover", []), hr.get("cloud_cover_low") or [None] * 99,
+                             hr.get("cloud_cover_mid") or [None] * 99, hr.get("cloud_cover_high") or [None] * 99)
+                             if t > now - 3600],
                          "lat": lat, "lon": lon}
             self.fetched, self.error = now, None
 
@@ -174,6 +180,16 @@ class Weather:
             self.aq = {"aqi": cur.get("us_aqi"), "pm2_5": cur.get("pm2_5"), "pm10": cur.get("pm10"),
                        "aod": cur.get("aerosol_optical_depth"), "dust": cur.get("dust")}
             self.aq_fetched, self.aq_error = self.now(), None
+
+    def cloud_forecast(self):
+        """[(t, total %, low, mid, high)] hourly from the last lookup, or [] when unknown/old."""
+        if not self.enabled():
+            return []
+        with self.lock:
+            d, fetched = self.data, self.fetched
+        if not d or self.now() - fetched > MAX_AGE_S:
+            return []
+        return list(d.get("clouds") or [])
 
     def view(self):
         """What the rest of the app uses. 'known' is False when the answer is missing or too old."""

@@ -149,6 +149,17 @@
   .logs td .row { justify-content: flex-end; gap: 6px; }
   .logs .now { color: var(--good); font-size: 12px; margin-left: 6px; }
   #preview { font-size: 13px; color: var(--dim); margin-top: 8px; }
+  .alertc fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 12px; margin: 0; min-width: 0;
+                     display: grid; gap: 8px; align-content: start; }
+  .alertc legend { padding: 0 4px; }
+  .alertc form { display: grid; gap: 12px; margin-top: 12px; }
+  .alertc label { color: var(--dim); font-size: 13px; display: grid; gap: 4px; }
+  .alertc label.chk { display: flex; gap: 6px; align-items: center; color: var(--text); }
+  .alertc .alrule label, .alertc .row label { display: flex; align-items: center; gap: 6px; }
+  .alertc .alcols { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); }
+  .alertc .hint { color: var(--dim); font-size: 12px; margin: 0; }
+  .alertc .alhours { font-size: 12px; color: var(--dim); margin: 6px 0 0; font-variant-numeric: tabular-nums; }
+  #alMsg { min-height: 1.2em; font-size: 13px; } #alMsg.err { color: var(--bad); } #alMsg.ok { color: var(--good); }
   .foldbtn { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; color: inherit;
              font: inherit; letter-spacing: inherit; text-transform: inherit; }
   .foldbtn::before { content: "▾"; display: inline-block; transition: transform .15s; }
@@ -502,6 +513,54 @@
       <button id="retSave">Save</button>
     </div>
     <div id="lmsg"></div>
+  </section>
+
+  <section class="card fold alertc" id="alertCard" data-fold="alert">
+    <h2><button type="button" class="foldbtn" aria-expanded="true" aria-controls="alertCard">Clear-sky alert</button>
+      <span id="alTag" class="tag">–</span></h2>
+    <dl class="kv" style="max-width:640px;margin-top:0">
+      <dt>Tonight's forecast</dt><dd id="alVerdict">–</dd>
+      <dt>Daily check</dt><dd id="alWhen">–</dd>
+      <dt>Last check</dt><dd id="alChecked">–</dd>
+      <dt>Last alert sent</dt><dd id="alSent">–</dd>
+    </dl>
+    <p id="alHours" class="alhours"></p>
+    <form id="fAlert" class="alform">
+      <label class="chk"><input type="checkbox" name="enabled"> Send an alert when tonight is forecast clear</label>
+      <div class="row alrule">
+        <label>Cloud cover at most <input name="max_cloud" type="number" min="0" max="100" step="1" style="width:5em"> %</label>
+        <label>for at least <input name="min_hours" type="number" min="0.5" max="12" step="0.5" style="width:5em"> h of astronomical darkness</label>
+        <label>checked once a day at <input name="after" type="time" style="width:7.5em"></label>
+      </div>
+      <div class="alcols">
+        <fieldset>
+          <legend><label class="chk"><input type="checkbox" name="mqtt"> MQTT</label></legend>
+          <label>Broker <input name="host" placeholder="broker IP or hostname" autocomplete="off"></label>
+          <div class="row"><label>Port <input name="port" type="number" min="1" max="65535" style="width:6em"></label>
+            <label class="chk"><input type="checkbox" name="tls"> TLS</label></div>
+          <label>Username <input name="user" autocomplete="off"></label>
+          <label>Password <input name="password" type="password" autocomplete="new-password"></label>
+          <label>Topic <input name="topic" autocomplete="off"></label>
+          <label>Message <select name="format"><option value="json">JSON: title, message, url</option><option value="text">Plain text</option></select></label>
+        </fieldset>
+        <fieldset>
+          <legend><label class="chk"><input type="checkbox" name="pushover"> Pushover</label></legend>
+          <label>Application API token <input name="po_token" type="password" autocomplete="new-password"></label>
+          <label>User key <input name="po_user" type="password" autocomplete="new-password"></label>
+          <label>Priority <select name="po_priority"><option value="-2">Lowest (no notification)</option>
+            <option value="-1">Quiet (no sound)</option><option value="0">Normal</option><option value="1">High (bypasses quiet hours)</option></select></label>
+          <p class="hint">Make an application at <a href="https://pushover.net/apps/build" target="_blank" rel="noopener">pushover.net</a>
+            for the token; your user key is on your Pushover dashboard.</p>
+        </fieldset>
+      </div>
+      <div class="row"><button class="primary">Save</button><button type="button" id="alTest">Send a test</button></div>
+      <div id="alMsg"></div>
+      <p class="hint">The forecast is Open-Meteo's hourly cloud cover for the location in use (it needs
+        <i>Check nearby weather online</i> on). At the check time the board looks at the rest of
+        tonight's astronomical darkness once; if a long enough stretch is clear it sends one alert
+        on each channel you've ticked, with a link to Astrospheric. Passwords, tokens and keys stay
+        on the board and are never shown again; leave a box blank to keep what's saved.</p>
+    </form>
   </section>
 </main>
 <footer class="foot">
@@ -1778,6 +1837,65 @@ document.querySelectorAll(".card.fold").forEach(card => {
   btn.onclick = () => { const closed = !card.classList.contains("collapsed"); set(closed);
     try { localStorage.setItem(key, closed ? "1" : "0"); } catch (e) {} };
 });
+
+// ---------------------------------------------------------------- clear-sky alert (MQTT / Pushover)
+let alFilled = false;
+const alClock = t => fmtClock(t);
+function alMsgSet(t, ok) { const m = $("alMsg"); m.textContent = t; m.className = ok ? "ok" : "err"; }
+async function loadAlert() {
+  let a;
+  try { a = await api("/api/alert"); } catch (e) { $("alVerdict").textContent = "restart the app to use alerts"; return; }
+  const v = a.verdict || {};
+  const on = a.enabled && a.channels.length;
+  $("alTag").textContent = !a.enabled ? "off" : a.channels.length ? `on · ${a.channels.map(c => c === "mqtt" ? "MQTT" : "Pushover").join(" + ")}` : "no channel set up";
+  $("alTag").className = "tag " + (on ? "good" : a.enabled ? "warn" : "");
+  $("alVerdict").textContent = !v.ok ? v.error : !v.best ? (v.dark_left_h ? `not clear: no hour of the dark at or under ${a.max_cloud}%` : "no astronomical darkness left tonight")
+    : `${v.clear ? "clear" : "not clear enough"}: ${alClock(v.best[0])}–${alClock(v.best[1])} (${v.clear_h} h) at or under ${a.max_cloud}%`;
+  $("alWhen").textContent = `${a.after}${a.tz ? " (" + a.tz + ")" : ""}${a.checking ? " · passed for tonight" : ""}`;
+  $("alChecked").textContent = a.checked_night === a.night && a.checked_t ? `${alClock(a.checked_t)} · ${a.checked_result}` : "not yet tonight";
+  $("alSent").textContent = a.sent_t ? new Date(a.sent_t * 1000).toLocaleString(undefined, { month: "short", day: "numeric" }) + " " + alClock(a.sent_t) : "never";
+  if (a.last_error) $("alSent").textContent += ` · last error: ${a.last_error}`;
+  const fc = (v.forecast || []).filter(h => h.t + 3600 > Date.now() / 1000);
+  $("alHours").textContent = fc.length ? "Cloud cover by hour through tonight's dark: " +
+    fc.map(h => `${alClock(h.t)} ${Math.round(h.cloud)}%`).join(" · ") : "";
+  const f = $("fAlert").elements;
+  if (!alFilled) {                                // fill the form once; don't overwrite typing
+    for (const k of ["enabled", "mqtt", "tls", "pushover"]) f[k].checked = !!a[k];
+    for (const k of ["host", "port", "user", "topic", "max_cloud", "min_hours", "after"]) f[k].value = a[k] ?? "";
+    f.format.value = a.format; f.po_priority.value = String(a.po_priority ?? 0);
+    alFilled = true;
+  }
+  f.password.placeholder = a.has_password ? "saved (leave blank to keep)" : "";
+  f.po_token.placeholder = a.has_po_token ? "saved (leave blank to keep)" : "";
+  f.po_user.placeholder = a.has_po_user ? `saved ${a.po_user} (leave blank to keep)` : "";
+}
+$("fAlert").onsubmit = async ev => {
+  ev.preventDefault();
+  const f = ev.target.elements, body = {};
+  for (const k of ["enabled", "mqtt", "tls", "pushover"]) body[k] = f[k].checked;
+  for (const k of ["host", "user", "topic", "after", "format"]) body[k] = f[k].value.trim();
+  for (const k of ["port", "max_cloud", "min_hours", "po_priority"]) body[k] = +f[k].value;
+  for (const k of ["password", "po_token", "po_user"]) if (f[k].value) body[k] = f[k].value;
+  if (body.mqtt && !body.host) return alMsgSet("Enter the MQTT broker's address, or untick MQTT.");
+  if (body.pushover && !f.po_token.placeholder && !f.po_token.value) return alMsgSet("Enter the Pushover application token, or untick Pushover.");
+  if (body.pushover && !f.po_user.placeholder && !f.po_user.value) return alMsgSet("Enter your Pushover user key, or untick Pushover.");
+  try {
+    await api("/api/settings/alert", body);
+    for (const k of ["password", "po_token", "po_user"]) f[k].value = "";
+    alMsgSet("Saved.", true); loadAlert();
+  } catch (e) { alMsgSet(e.message); }
+};
+$("alTest").onclick = async () => {
+  alMsgSet("Sending…", true);
+  try {
+    const r = (await api("/api/alert/test", {})).result;
+    const names = { mqtt: "MQTT", pushover: "Pushover" };
+    const bad = Object.entries(r.failed || {});
+    alMsgSet(`Test sent by ${r.sent.map(c => names[c]).join(" and ")}.` + (bad.length ? ` Failed: ${bad.map(([k, e]) => `${names[k]} (${e})`).join("; ")}` : ""), !bad.length);
+    loadAlert();
+  } catch (e) { alMsgSet(e.message + " Save first if you just changed the settings."); }
+};
+loadAlert(); setInterval(loadAlert, 120000);
 
 let logPage = 0;                            // 0 = newest files
 async function loadLogs() {

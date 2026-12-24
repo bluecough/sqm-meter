@@ -32,6 +32,11 @@ calibration (zero point, offset, dark), keeps history, logs CSV, and serves:
                                   (default: the °F / °C choice on the web page)
   POST /api/settings/units        {"unit": "C"}   temperature units for the page and Siri
   POST /api/settings/weather      {"enabled": false}  stop the Open-Meteo lookup
+  GET  /api/alert                 clear-sky alert: settings (no password), tonight's verdict, last sent
+  POST /api/settings/alert        {"enabled", "mqtt", "host", "port", "user", "password", "topic",
+                                   "format", "tls", "pushover", "po_token", "po_user", "po_priority",
+                                   "max_cloud", "min_hours", "after"}
+  POST /api/alert/test            send a test message on each channel that's set up
   GET  /api/time                  clock status: GPS / NTP offsets, correction in use
   POST /api/time/ntp              {"server": "pool.ntp.org"}  set server ('' = off) and check now
   GET  /api/location              location in use (GPS fix, ZIP / manual, or last GPS)
@@ -60,6 +65,7 @@ import trends
 import timesrc
 import weather
 import postcodes
+import alerts
 from gps import GPS
 
 PORT = int(os.environ.get("SQM_PORT", "5001"))
@@ -109,7 +115,8 @@ SETTING_DEFAULTS = {"retention_days": 0,
                     "manual": None,                                  # {zip, place, lat, lon} fallback
                     "ntp_server": "pool.ntp.org",
                     "temp_unit": "F",                                # web page and Siri: "F" or "C"
-                    "weather_lookup": True}                          # ask Open-Meteo about rain
+                    "weather_lookup": True,                          # ask Open-Meteo about rain
+                    "alert": None}                                   # clear-sky MQTT alert (see ALERT_DEFAULTS)
 
 def load_settings():
     try:
@@ -1336,12 +1343,253 @@ def act_browser_time(body):
         save_settings()                                 # for spoken times (Siri)
     return {"source": CLOCK.source}
 
+# ---------------------------------------------------------------- clear-sky MQTT alert
+ALERT_DEFAULTS = {"enabled": False,
+                  "mqtt": True, "host": "", "port": 1883, "user": "", "password": "", "tls": False,
+                  "topic": "sqm/alerts/clear-sky", "format": "json",
+                  "pushover": False, "po_token": "", "po_user": "", "po_priority": 0,
+                  "max_cloud": 20, "min_hours": 2.0, "after": "15:00",
+                  "sent_night": None, "sent_t": None, "last_error": None, "last_ok_t": None,
+                  "checked_night": None, "checked_t": None, "checked_result": None}
+alert_lock = threading.Lock()
+
+def alert_cfg():
+    return {**ALERT_DEFAULTS, **(settings.get("alert") or {})}
+
+def site_tz():
+    """The time zone for alert times: the ZIP / postcode's, else the browser's, else UTC."""
+    m = settings.get("manual") or {}
+    if m.get("tz"):
+        try:
+            from zoneinfo import ZoneInfo
+            return ZoneInfo(m["tz"])
+        except Exception:
+            pass
+    return local_tz() or timezone.utc
+
+def _clock(t):
+    return datetime.fromtimestamp(t, site_tz()).strftime("%I:%M %p").lstrip("0")
+
+def alert_verdict(now=None):
+    """Tonight's clear-sky verdict from the Open-Meteo hourly cloud forecast."""
+    now = now or wallclock()
+    c = alert_cfg()
+    if not settings.get("weather_lookup", True):
+        return {"ok": False, "error": "turn on 'Check nearby weather online' (Backup location and time card)"}
+    tn = view_tonight()
+    if not tn.get("ok", True) and tn.get("error"):
+        return {"ok": False, "error": tn["error"]}
+    fc = WX.cloud_forecast()
+    if not fc:
+        return {"ok": False, "error": "no cloud forecast yet (Open-Meteo, checked hourly)"}
+    v = alerts.evaluate([(t, cl) for t, cl, *_ in fc], tn.get("dark") or [], now,
+                        float(c["max_cloud"]), float(c["min_hours"]))
+    v.update(ok=True, night=tn.get("night"), moon_illum=tn.get("moon_illum"),
+             moonless_h=round(sum(b - a for a, b in (tn.get("dark_moonless") or []) if b > now) / 3600, 1),
+             forecast=[{"t": t, "cloud": cl, "low": lo, "mid": mi, "high": hi} for t, cl, lo, mi, hi in fc
+                    if any(a - 3600 <= t < b for a, b in (tn.get("dark") or []))])
+    return v
+
+def alert_text(v, test=False):
+    """(title, message, link) for an alert or a test."""
+    site = current_site()
+    link = (f"https://www.astrospheric.com/?Latitude={site[0]:.4f}&Longitude={site[1]:.4f}&Loc=Forecast"
+            if site else None)
+    if test:
+        title, text = "SQM meter test", "Test message from the SQM meter's clear-sky alert."
+    else:
+        a, b, worst = v["best"]
+        moon = v.get("moon_illum")
+        text = (f"Clear sky forecast tonight: {_clock(a)} to {_clock(b)} ({v['clear_h']:.1f} h of astronomical "
+                f"darkness with cloud at or below {worst:.0f}%).")
+        if moon is not None:
+            text += f" Moon {round(moon * 100)}% lit"
+            text += f", {v['moonless_h']:.1f} h dark with the Moon down." if v.get("moonless_h") else ", up all the dark hours."
+        title = "Clear sky tonight"
+    return title, text, link
+
+def alert_channels(c=None):
+    c = c or alert_cfg()
+    out = []
+    if c["mqtt"] and c["host"]:
+        out.append("mqtt")
+    if c["pushover"] and c["po_token"] and c["po_user"]:
+        out.append("pushover")
+    return out
+
+def alert_send(v, test=False):
+    """Send on every channel that's switched on and set up. Returns {channel: None or error}."""
+    c = alert_cfg()
+    title, text, link = alert_text(v, test)
+    res = {}
+    for ch in alert_channels(c):
+        try:
+            if ch == "mqtt":
+                payload = (f"{title}: {text}" + (f" {link}" if link else "") if c["format"] == "text" else
+                           json.dumps({"title": title, "message": text, "url": link,
+                                       "url_title": "Astrospheric forecast", "source": "sqm-meter",
+                                       "kind": "test" if test else "clear-sky",
+                                       "night": None if test else v.get("night")}))
+                alerts.mqtt_publish(c["host"], c["port"], c["topic"], payload, user=c["user"] or None,
+                                    password=c["password"] or None, tls=bool(c["tls"]),
+                                    client_id="sqm-meter-alert")
+            else:
+                alerts.pushover_send(c["po_token"], c["po_user"], title, text, url=link,
+                                     url_title="Astrospheric forecast", priority=c["po_priority"])
+            res[ch] = None
+        except Exception as e:
+            res[ch] = f"{type(e).__name__}: {e}"
+    return res
+
+def alert_after_reached(now):
+    c = alert_cfg()
+    try:
+        hh, mm = (int(x) for x in str(c["after"]).split(":"))
+    except ValueError:
+        hh, mm = 15, 0
+    loc = datetime.fromtimestamp(now, site_tz())
+    d, t0, t1 = night_window(now)
+    start = loc.replace(hour=hh, minute=mm, second=0, microsecond=0).timestamp()
+    if start < t0:                      # an early-morning time belongs to the evening after noon
+        start += 86400
+    return now >= start, start
+
+def alert_tick():
+    """One check a day: at the set time (or as soon as the app is up after it), look at tonight's
+    forecast once and send the alert if it's clear. A cloudy verdict isn't re-checked that night;
+    only a missing forecast (no internet yet) is retried."""
+    c = alert_cfg()
+    if not c["enabled"] or not alert_channels(c):
+        return
+    now = wallclock()
+    night = night_window(now)[0].isoformat()
+    if c["checked_night"] == night or c["sent_night"] == night:
+        return
+    reached, _ = alert_after_reached(now)
+    if not reached:
+        return
+    v = alert_verdict(now)
+    if not v.get("ok"):
+        return                                         # no forecast yet: try again in a few minutes
+    if not v.get("clear"):
+        with lock:
+            settings["alert"] = {**alert_cfg(), "checked_night": night, "checked_t": round(now),
+                                 "checked_result": f"not clear: best {v['clear_h']:.1f} h under {c['max_cloud']:.0f}%"}
+            save_settings()
+        print(f"sqm-meter: clear-sky check for {night}: not clear ({v['clear_h']:.1f} h)", flush=True)
+        return
+    with alert_lock:
+        res = alert_send(v)
+        errs = {k: e for k, e in res.items() if e}
+        if len(errs) < len(res):                       # sent on at least one channel: done for tonight
+            upd = {"sent_night": night, "sent_t": round(now), "last_ok_t": round(now)}
+            print(f"sqm-meter: clear-sky alert sent for {night} via {', '.join(k for k in res if not res[k])}", flush=True)
+        else:
+            upd = {}
+        upd["last_error"] = "; ".join(f"{k}: {e}" for k, e in errs.items()) or None
+        upd.update(checked_night=night, checked_t=round(now),
+                   checked_result=f"clear: {v['clear_h']:.1f} h" + (", sent" if len(errs) < len(res) else ", sending failed"))
+        if errs:
+            print(f"sqm-meter: clear-sky alert failed: {upd['last_error']}", flush=True)
+        with lock:
+            settings["alert"] = {**alert_cfg(), **upd}
+            save_settings()
+
+def alert_loop():
+    time.sleep(60)
+    while True:
+        try:
+            alert_tick()
+        except Exception as e:
+            print(f"sqm-meter: clear-sky alert check failed: {e}", flush=True)
+        time.sleep(300)
+
+def view_alert():
+    c = alert_cfg()
+    now = wallclock()
+    reached, start = alert_after_reached(now)
+    out = {k: c[k] for k in ("enabled", "mqtt", "host", "port", "user", "tls", "topic", "format",
+                             "pushover", "po_user", "po_priority", "max_cloud",
+                             "min_hours", "after", "sent_night", "sent_t", "last_error", "last_ok_t",
+                             "checked_night", "checked_t", "checked_result")}
+    if out["po_user"]:                               # show only the end of the user key
+        out["po_user"] = "…" + out["po_user"][-4:]
+    out.update(has_password=bool(c["password"]), has_po_token=bool(c["po_token"]),
+               has_po_user=bool(c["po_user"]), channels=alert_channels(c), night=night_window(now)[0].isoformat(),
+               checks_from=round(start), checking=reached, verdict=alert_verdict(now),
+               tz=getattr(site_tz(), "key", None) or str(site_tz()))
+    return out
+
+def act_alert_settings(body):
+    c = alert_cfg()
+    for k in ("enabled", "tls", "mqtt", "pushover"):
+        if k in body:
+            c[k] = bool(body[k])
+    for k in ("po_token", "po_user"):                  # secrets: only replaced when a new value is sent
+        if body.get(k):
+            c[k] = re.sub(r"\s", "", str(body[k]))[:60]
+        if body.get("clear_" + k):
+            c[k] = ""
+    if "po_priority" in body:
+        try:
+            c["po_priority"] = max(-2, min(1, int(body["po_priority"])))
+        except (TypeError, ValueError):
+            raise ValueError("Pushover priority must be -2 to 1")
+    for k in ("host", "user", "topic"):
+        if k in body:
+            c[k] = str(body[k] or "").strip()[:200]
+    if "format" in body:
+        c["format"] = "text" if body["format"] == "text" else "json"
+    if body.get("password"):
+        c["password"] = str(body["password"])[:200]
+    if body.get("clear_password"):
+        c["password"] = ""
+    try:
+        if "port" in body:
+            c["port"] = max(1, min(65535, int(body["port"])))
+        if "max_cloud" in body:
+            c["max_cloud"] = max(0, min(100, float(body["max_cloud"])))
+        if "min_hours" in body:
+            c["min_hours"] = max(0.5, min(12, float(body["min_hours"])))
+    except (TypeError, ValueError):
+        raise ValueError("port, cloud limit and hours must be numbers")
+    if "after" in body:
+        a = str(body["after"]).strip()
+        if not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", a):
+            raise ValueError("the start time must look like 15:00")
+        c["after"] = a
+    if c["topic"] and any(ch in c["topic"] for ch in "#+"):
+        raise ValueError("the topic can't contain # or +")
+    old = alert_cfg()
+    if body.get("resend") or any(c[k] != old[k] for k in ("max_cloud", "min_hours", "after")):
+        c["sent_night"] = c["checked_night"] = None    # changed rules: allow tonight's check again
+    settings["alert"] = c
+    save_settings()
+    return {"saved": True}
+
+def act_alert_test(body):
+    if not alert_channels():
+        raise ValueError("switch on MQTT or Pushover and fill in its settings first")
+    res = alert_send(None, test=True)
+    errs = {k: e for k, e in res.items() if e}
+    with lock:
+        upd = {"last_error": "; ".join(f"{k}: {e}" for k, e in errs.items()) or None}
+        if len(errs) < len(res):
+            upd["last_ok_t"] = round(wallclock())
+        settings["alert"] = {**alert_cfg(), **upd}
+        save_settings()
+    if errs and len(errs) == len(res):
+        raise ValueError("couldn't send: " + upd["last_error"])
+    return {"sent": [k for k in res if not res[k]], "failed": errs}
+
 NOLOCK = {"/api/time/browser": act_browser_time, "/api/location/zip": act_zip, "/api/location/manual": act_manual,
-          "/api/location/clear": act_location_clear, "/api/time/ntp": act_ntp}
+          "/api/location/clear": act_location_clear, "/api/time/ntp": act_ntp,
+          "/api/alert/test": act_alert_test}
 
 ACTIONS = {"/api/calibration/reference": act_reference,
            "/api/settings/units": act_units,
            "/api/settings/weather": act_weather,
+           "/api/settings/alert": act_alert_settings,
            "/api/logs/delete": act_logs_delete,
            "/api/logs/delete_older": act_logs_older,
            "/api/logs/retention": act_logs_retention,
@@ -1409,6 +1657,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(site_view())
         if p == "/api/weather":
             return self._json(WX.view())
+        if p == "/api/alert":
+            return self._json(view_alert())
         if p == "/api/trends":
             n = int(parse_qs(u.query).get("nights", ["30"])[0])
             return self._json(view_trends(max(0, n)))
@@ -1645,6 +1895,7 @@ def _ephem_then_warm():
 threading.Thread(target=_ephem_then_warm, daemon=True).start()
 threading.Thread(target=housekeeping, daemon=True).start()
 WX.start()
+threading.Thread(target=alert_loop, daemon=True).start()
 zip_tz_lookup()                      # a ZIP saved before time zones were looked up
 Bridge.provide("nmea", gps.feed)
 Bridge.provide("tsl_frame", on_tsl_frame)

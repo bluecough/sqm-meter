@@ -31,6 +31,7 @@ applab/sqm-meter/        the Arduino App Lab app — copy this folder to the boa
     ├── timesrc.py       clock check: GPS time first, NTP as the backup
     ├── weather.py       nearby rain / snow / fog from Open-Meteo, to tell rain from dew
     ├── postcodes.py     ZIP code / postcode lookup by country (zippopotam.us)
+    ├── alerts.py        clear-sky alert: MQTT publish and Pushover
     └── index.html
 cad/
 ├── sqm_case.py          parametric enclosure (generates the case STLs)
@@ -623,6 +624,63 @@ Skyfield and the ephemeris (the `skyfield-data` package, about 17 MB) from
 start takes a few minutes. The Trends section says which source is in use. If Skyfield can't be
 installed, the app falls back to built-in Astronomical Almanac formulas (about 0.3° for the
 Moon), and you can also put a `de421.bsp` file in the app's `python` folder yourself.
+
+## Clear-sky alert
+
+The **Clear-sky alert** card near the bottom of the page (click its title to fold it) sends you
+one message on a day when tonight looks clear, by MQTT, by [Pushover](https://pushover.net), or
+both.
+
+**How it decides.** Once a day, at the time you set (15:00 by default, local time for the
+location in use), the board takes Open-Meteo's hourly cloud cover forecast for the rest of
+tonight's astronomical darkness. If there's a stretch at least as long as you asked for (2 h by
+default) with cloud at or below your limit (20% by default), it sends the alert; otherwise it
+records "not clear" and doesn't look again until the next day. If the board can't get a
+forecast at the check time (no internet yet), it tries again every 5 minutes. Changing the
+rules lets that day's check run again. It needs **Check nearby weather online** switched on.
+
+The forecast comes from Open-Meteo rather than Astrospheric: Astrospheric's forecast data is
+only available through its paid Pro API. The alert carries a link to Astrospheric's forecast
+for the location in use so you can check its cloud, seeing and transparency maps.
+
+**MQTT.** Enter the broker's address, port (1883, or 8883 with TLS), username, password and a
+topic (`sqm/alerts/clear-sky` by default). The board publishes once at QoS 1, not retained.
+The message is JSON by default:
+
+```json
+{"title": "Clear sky tonight",
+ "message": "Clear sky forecast tonight: 9:10 PM to 2:00 AM (4.8 h of astronomical darkness with cloud at or below 12%). Moon 23% lit, 3.1 h dark with the Moon down.",
+ "url": "https://www.astrospheric.com/?Latitude=…&Longitude=…&Loc=Forecast",
+ "url_title": "Astrospheric forecast", "source": "sqm-meter", "kind": "clear-sky", "night": "2026-12-24"}
+```
+
+or plain text (`title: message url`) if you pick that. A test message has `"kind": "test"`.
+To watch for it:
+
+```bash
+mosquitto_sub -h <broker-ip> -u <user> -P <password> -t 'sqm/alerts/#' -v
+```
+
+**Pushover.** On [pushover.net](https://pushover.net/apps/build) create an application (any
+name, e.g. SQM meter) and copy its API token; your user key is on the Pushover dashboard.
+Paste both into the card, tick Pushover and pick a priority. The notification opens the
+Astrospheric link when tapped.
+
+**Send a test** sends a message on each channel you've ticked and shows which worked. The card
+also shows tonight's forecast window, the hourly cloud cover through the dark, when the daily
+check ran and what it found, and the last alert sent.
+
+The MQTT password and the Pushover token and user key are stored only in the board's
+`settings.json` and are never sent back to the page; leave a box blank to keep what's saved.
+Or from the command line:
+
+```bash
+curl -X POST -H "Content-Type: application/json" \
+  -d '{"enabled":true,"mqtt":true,"host":"<broker-ip>","user":"sqm","password":"<password>","max_cloud":20,"min_hours":2,"after":"15:00"}' \
+  http://<board-ip>:5001/api/settings/alert
+curl -X POST http://<board-ip>:5001/api/alert/test -H "Content-Type: application/json" -d '{}'
+curl http://<board-ip>:5001/api/alert
+```
 
 ## Calibrate
 
