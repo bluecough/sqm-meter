@@ -61,17 +61,38 @@ def place(lib, name, ref, value, x, y, rot=0, pads=None, side="F", show_value=Fa
 
 
 # ------------------------------------------------------------------ UNO Q headers
-uno = place("Module", "Arduino_UNO_R3_WithMountingHoles", "A1", "UNO Q headers", 0, 0, pads={
-    "4": "+3V3", "5": "+5V", "6": "GND", "7": "GND", "29": "GND",
-    "15": "GPS_TX", "16": "GPS_RX", "17": "GPS_PPS",
-    "18": "TSL_INT", "19": "IMU_INT", "20": "BMP_INT",
-    "31": "SDA", "32": "SCL",
-    # A4/A5 (13/14) are a separate I2C bus on the UNO Q (not tied to SDA/SCL as on an R3): left open
-})
-uno.Reference().SetVisible(False)
-for g in uno.GraphicalItems():                      # its courtyard covers the whole board
-    if g.GetLayer() == pcbnew.F_CrtYd:
-        g.SetLayer(pcbnew.F_Fab)
+# Four male headers on the underside (plastic under the board, pins pointing down into the UNO Q's
+# sockets), at the UNO R3 positions, plus the UNO's four mounting holes. Pin positions and names
+# come from KiCad's Arduino_UNO_R3 footprint (frame origin = its pin 1).
+UNO_NETS = {   # (x, y) of each header pin in the frame -> net
+    (7.62, 0.0): "+3V3", (10.16, 0.0): "+5V", (12.7, 0.0): "GND", (15.24, 0.0): "GND",
+    (35.56, 48.26): "GPS_TX", (33.02, 48.26): "GPS_RX", (30.48, 48.26): "GPS_PPS",   # D0 D1 D2
+    (27.94, 48.26): "TSL_INT", (25.4, 48.26): "IMU_INT", (22.86, 48.26): "BMP_INT",  # D3 D4 D5
+    (-1.52, 48.26): "GND", (-6.6, 48.26): "SDA", (-9.14, 48.26): "SCL",
+    # A4/A5 are a separate I2C bus on the UNO Q (not tied to SDA/SCL as on an R3): left open
+}
+HEADERS = [   # ref, pins, first pin (x, y), step along x
+    ("J9", 8, (0.0, 0.0), 2.54),        # power: NC IOREF RESET 3V3 5V GND GND VIN
+    ("J10", 6, (22.86, 0.0), 2.54),     # A0..A5
+    ("J11", 10, (-9.14, 48.26), 2.54),  # SCL SDA AREF GND D13..D8
+    ("J12", 8, (17.78, 48.26), 2.54),   # D7..D0
+]
+for ref, n, (x0, y0), dx in HEADERS:
+    fp = place("Connector_PinHeader_2.54mm", f"PinHeader_1x{n:02d}_P2.54mm_Vertical", ref,
+               f"1x{n} header", x0, y0, rot=90)
+    fp.Flip(fp.GetPosition(), False)                # body on the underside
+    for pd in fp.Pads():                            # nets by position, whatever the flip did
+        pd.SetSize(pcbnew.VECTOR2I(MM(1.6), MM(1.6)))   # same pad size as the UNO footprint (1.0 mm hole)
+        px, py = pcbnew.ToMM(pd.GetPosition())
+        key = min(UNO_NETS, key=lambda k: abs(k[0] + OFF[0] - px) + abs(k[1] + OFF[1] - py))
+        if abs(key[0] + OFF[0] - px) + abs(key[1] + OFF[1] - py) < 0.01:
+            pd.SetNet(net(UNO_NETS[key]))
+    xs = sorted(round(pcbnew.ToMM(pd.GetPosition())[0] - OFF[0], 2) for pd in fp.Pads())
+    assert abs(xs[0] - min(x0, x0 + dx * (n - 1))) < 0.01 and abs(xs[-1] - max(x0, x0 + dx * (n - 1))) < 0.01, (ref, xs)
+    fp.Reference().SetVisible(False)
+for k, (hx, hy) in enumerate([(-13.97, 0.0), (38.1, 5.08), (38.1, 33.02), (-12.7, 48.26)]):
+    h = place("MountingHole", "MountingHole_3.2mm_M3", f"H{k + 5}", "M3", hx, hy)
+    h.Reference().SetVisible(False)
 
 # ------------------------------------------------------------------ TSL2591 (chip, under the FOV tube)
 TSL = (24.0, 12.0)

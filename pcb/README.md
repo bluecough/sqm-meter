@@ -15,9 +15,9 @@ jumper wires: the board plugs straight into the UNO Q's headers.
 
 The Modulino Thermo stays on the UNO Q's own Qwiic connector, as now.
 
-JLCPCB solders the TSL2591, NEO-M8N, BMP581, the SMA jack, the Qwiic socket and all the small
-parts. You solder the UNO Q headers, the MLX90614 and, if you want them, the LSM9DS1 sockets and a
-backup-cell lead.
+JLCPCB solders the TSL2591, NEO-M8N, BMP581, the UNO Q header pins, the SMA jack, the Qwiic
+socket and all the small parts. You solder the MLX90614 and, if you want them, the LSM9DS1
+sockets and a backup-cell lead.
 
 Everything runs from the UNO Q's 3.3 V pin and shares the header I2C bus (the SDA / SCL pins
 next to AREF), with 4.7 kΩ pull-ups on the board (R1, R2). A4 and A5 are left unconnected: on
@@ -93,11 +93,15 @@ Files are in `fab/`:
 
 1. Upload `sqm-shield-gerbers.zip`. Board size reads 68.6 x 53.3 mm.
 2. Turn on **PCB Assembly**, top side, then upload the BOM and CPL.
-3. Check stock. The extended parts are the TSL25911FN (C176812), NEO-M8N-0 (C6330769), BMP581
+3. The UNO Q header pins (J9 to J12) are through-hole parts on the underside, so JLCPCB solders
+   them by hand: the order may switch to Standard PCBA or add a through-hole fee. If you'd rather
+   not pay it, untick them and solder 1x10, 1x8, 1x8 and 1x6 male headers yourself, plastic under
+   the board and long pins pointing down.
+4. Check stock. The extended parts are the TSL25911FN (C176812), NEO-M8N-0 (C6330769), BMP581
    (C5362283), SMA jack (C5199907), Qwiic socket (C160404), BAT54C (C37704) and 27 nH inductor
    (C98072). The SMA jack's legs are soldered on both sides of the board, so JLCPCB's review may
    ask for its hand-soldering option at a small extra cost.
-4. In the placement preview, check each chip's pin-1 dot sits on the board's pin-1 mark (U1
+5. In the placement preview, check each chip's pin-1 dot sits on the board's pin-1 mark (U1
    TSL2591, U2 BMP581, U4 NEO-M8N, D1 BAT54C), and that the Qwiic socket's opening faces the
    board's right edge. JLC's rotation convention differs for some packages; rotate in the preview
    if one is off.
@@ -109,6 +113,9 @@ Parts placed by JLC:
 | U1 | TSL25911FN light sensor | C176812 |
 | U2 | BMP581 pressure sensor | C5362283 |
 | U4 | NEO-M8N-0 GPS module | C6330769 |
+| J9, J12 | 1x8 male pin headers, 2.54 mm, on the underside (pins down into the UNO Q) | C492407 |
+| J10 | 1x6 male pin header, 2.54 mm, underside | C37208 |
+| J11 | 1x10 male pin header, 2.54 mm, underside | C57369 |
 | J5 | Samtec SMA-J-P-H-ST-EM1 edge-launch SMA jack | C5199907 |
 | J4 | JST SM04B-SRSS-TB (Qwiic) | C160404 |
 | D1 | BAT54C | C37704 |
@@ -126,7 +133,6 @@ You solder (through-hole):
 
 | Ref | Part |
 |---|---|
-| A1 | male headers to plug into the UNO Q: 1x10, 1x8, 1x8, 1x6, 2.54 mm, pins pointing down |
 | U3 | MLX90614ESF-BAA (3 V version) |
 | J6, J7 | optional: 1x9 and 1x5 female sockets, 2.54 mm, for the LSM9DS1 |
 | J3 | optional 1x4 header |

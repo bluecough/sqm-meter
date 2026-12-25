@@ -5,6 +5,9 @@ Comment,Designator,Footprint,LCSC Part #,Description
 10nF,C10,C_0603_1608Metric,C57112,10nF 50V X7R 0603
 10uF,"C3,C5",C_0603_1608Metric,C19702,10uF 10V X5R 0603
 1uF,C1,C_0603_1608Metric,C15849,"1uF 50V X5R 0603 (TSL2591 decoupling, per datasheet)"
+1x10 header,J11,PinHeader_1x10_P2.54mm_Vertical,C57369,"2.54 mm 1x10 male pin header, straight (underside, pins down into the UNO Q)"
+1x6 header,J10,PinHeader_1x06_P2.54mm_Vertical,C37208,"2.54 mm 1x6 male pin header, straight (underside)"
+1x8 header,"J12,J9",PinHeader_1x08_P2.54mm_Vertical,C492407,"2.54 mm 1x8 male pin header, straight (underside)"
 27nH,L1,L_0603_1608Metric,C98072,27nH 0603 wirewound RF inductor (antenna bias feed)
 4.7k,"R1,R2",R_0603_1608Metric,C23162,4.7k 1% 0603
 47pF,C9,C_0603_1608Metric,C1671,47pF 50V C0G 0603 (antenna DC block)

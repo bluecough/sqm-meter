@@ -13,7 +13,7 @@ kicad-cli pcb export gerbers --no-x2 --no-netlist --subtract-soldermask --use-dr
 kicad-cli pcb export drill --format excellon --excellon-units mm --excellon-separate-th \
   -o fab/gerbers/ "$PCB" >/dev/null
 (cd fab/gerbers && zip -q ../sqm-shield-gerbers.zip *)
-kicad-cli pcb export pos --side front --format csv --units mm --smd-only -o fab/pos.csv "$PCB" >/dev/null
+kicad-cli pcb export pos --side both --format csv --units mm -o fab/pos.csv "$PCB" >/dev/null
 python3 "$HERE/make_bom.py" fab/pos.csv fab/sqm-shield-bom.csv fab/sqm-shield-cpl.csv
 kicad-cli pcb export step --subst-models -f -o fab/sqm-shield.step "$PCB" >/dev/null
 rm -rf fab/gerbers fab/pos.csv
