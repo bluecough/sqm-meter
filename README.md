@@ -38,6 +38,7 @@ cad/
 ├── mount.py             optional tilt mount for a sheet-metal lip
 └── requirements.txt
 stl/                     print files, rebuilt by GitHub Actions from cad/sqm_case.py
+pcb/                     daughter board for the UNO Q (KiCad), JLCPCB order files in pcb/fab/
 docs/
 ├── images/              renders of the case
 └── demo/                the web UI on simulated data (opens without a board)
@@ -177,6 +178,18 @@ screws and 2× M4 nuts (clamp).
 
 Change `TILT_DEG`, `LEAN`, `LIP_T` and `LIP_DEPTH` at the top of `cad/mount.py` for a different angle,
 lip thickness or lip height, then run `python cad/mount.py`.
+
+## Daughter board
+
+`pcb/` has a plug-on board for the UNO Q that carries every sensor, so the meter needs no jumper
+wires: the TSL2591 chip itself (the same TSL25911FN as on the breakout) under the light tube,
+sockets for the NEO-7M GPS and the Adafruit BMP388, an MLX90614 IR sensor for cloud detection and a
+LIS3DH accelerometer for tilt. The Modulino Thermo stays on Qwiic. See
+[pcb/README.md](pcb/README.md) for what's on it and how to order it from JLCPCB, assembled.
+
+The case and the sketch don't support the board yet; until they do, wire the sensors as below.
+
+![Daughter board](pcb/images/board-top.png)
 
 ## Wiring (all 3.3 V logic)
 

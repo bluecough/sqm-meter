@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""JLCPCB BOM + CPL from KiCad's position file. LCSC numbers for the SMT parts JLC places."""
+import csv
+import sys
+
+LCSC = {   # value/footprint -> (description, LCSC part)
+    "TSL25911FN": ("ams TSL25911FN light sensor, ODFN-6", "C176812"),
+    "LIS3DHTR": ("ST LIS3DHTR accelerometer, LGA-16 3x3", "C15134"),
+    "100nF": ("100nF 50V X7R 0603", "C14663"),
+    "10uF": ("10uF 10V X5R 0603", "C19702"),
+    "1uF": ("1uF 50V X5R 0603 (TSL2591 decoupling, per datasheet)", "C15849"),
+    "4.7k": ("4.7k 1% 0603", "C23162"),
+    "10k": ("10k 1% 0603", "C25804"),
+}
+pos_in, bom_out, cpl_out = sys.argv[1:4]
+rows = list(csv.DictReader(open(pos_in)))
+groups = {}
+with open(cpl_out, "w", newline="") as f:
+    w = csv.writer(f)
+    w.writerow(["Designator", "Mid X", "Mid Y", "Layer", "Rotation"])
+    for r in rows:
+        if r["Val"] not in LCSC:
+            continue
+        w.writerow([r["Ref"], f'{float(r["PosX"]):.3f}mm', f'{float(r["PosY"]):.3f}mm',
+                    "Top" if r["Side"].lower().startswith("top") else "Bottom", f'{float(r["Rot"]):.0f}'])
+        groups.setdefault((r["Val"], r["Package"]), []).append(r["Ref"])
+with open(bom_out, "w", newline="") as f:
+    w = csv.writer(f)
+    w.writerow(["Comment", "Designator", "Footprint", "LCSC Part #", "Description"])
+    for (val, pkg), refs in sorted(groups.items()):
+        desc, part = LCSC[val]
+        w.writerow([val, ",".join(sorted(refs)), pkg, part, desc])
+missing = sorted({r["Val"] for r in rows} - set(LCSC))
+print("BOM lines:", len(groups), "| not assembled:", missing or "none")
