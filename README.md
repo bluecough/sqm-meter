@@ -52,6 +52,12 @@ docs/
 | `lid.stl` | ASA or PETG | As exported (right side up; the bayonet collar prints upward) |
 | `thermo_panel.stl` | ASA or PETG | As exported (outer face down) |
 | `fov_tube.stl` | Black ASA or PETG | Upright, flange down, supports off, 0.12–0.16 mm layers |
+| `lens_chimney.stl` | Black PETG | Holds the half-ball lens over the TSL2591. As exported (board end down), no supports, 0.1 mm layers |
+| `lens_chimney_test.stl` | Black PETG | Optional: three chimneys with the lens 0.8 / 1.0 / 1.2 mm above the chip (1 / 2 / 3 ribs on the collar) |
+| `shield_spacer.stl` | PETG | 4 off: daughter board to lid, 12.3 mm |
+| `chimney_ring_TPU.stl` | TPU (AMS) | Light seal between the chimney's collar and the lid, flat, 100 % infill |
+| `mlx_washer_TPU.stl` | TPU (AMS) | Seal under the MLX90614's flange, flat, 100 % infill |
+| `sma_plug_TPU.stl` | TPU (AMS) | Fills the SMA jack's slot in the wall, as exported (outer face down), 100 % infill |
 | `tube_gasket_TPU.stl` | TPU (AMS) | Flat, bead up, 0.1 mm layers, 100 % infill |
 | `window_cap.stl` | Black ASA or PETG | As exported (upside down, dew-shield rim on the bed), no supports, 0.12–0.16 mm layers |
 | `window_gasket_TPU.stl` | TPU (AMS) | Flat, bead up, 0.1 mm layers, 100 % infill |
@@ -68,9 +74,11 @@ pip install -r cad/requirements.txt
 python3 cad/sqm_case.py        # writes the STLs next to the script
 ```
 
-Measure your boards first and adjust: `USBC_YC`, `TSL_BW` / `TSL_BH` / `TSL_CHIP_DX` /
-`TSL_CHIP_DY`, `GPS_L` / `GPS_W` / `GPS_SO_H`, `GLASS_D` / `GLASS_T`, `WB_CLR` / `WB_RAMP` (window cap fit), `GASKET_BEAD`,
-`USB_PLUG_W` / `USB_PLUG_H` (the plastic body of your USB-C cable's plug, for the rain boot).
+Measure your parts first and adjust: `USBC_YC`, `SH_LID_GAP` (the daughter board's tallest part
+plus 0.7 mm), `SMA_AXIS_DZ` / `SMA_REACH` (the SMA jack), `MLX_CAP_D` / `MLX_FLANGE_D` /
+`MLX_CAN_H` (your MLX90614), `DIE_Z` / `LENS_GAP` (lens height), `GLASS_D` / `GLASS_T`,
+`WB_CLR` / `WB_RAMP` (window cap fit), `GASKET_BEAD`, `USB_PLUG_W` / `USB_PLUG_H` (the plastic
+body of your USB-C cable's plug, for the rain boot).
 
 ## Hardware
 
@@ -91,20 +99,65 @@ Also:
 - SMA female bulkhead → right-angle SMA male pigtail, RG316, 10–15 cm
 - Qwiic cable (Modulino), a second 50–100 mm Qwiic / STEMMA QT cable if you fit the BMP388, Dupont F-F jumpers (TSL2591, GPS)
 
-## Assembly: TSL2591 and the twist-lock tube
+## Assembly: daughter board, lens and lid
 
-The FOV tube has a quarter-turn bayonet: no screws.
+On this branch the case is built for the SQM daughter board (`pcb/`, the v2 boards). The board
+hangs under the lid on four spacers, so the lid, board, lens and sensors come off as one unit,
+and a 7-wire harness joins it to the UNO Q (wiring in [pcb/README.md](pcb/README.md)).
 
-1. Solder the TSL2591 header with the pins pointing down out of the board's underside.
-2. Put the board face-up in the pocket on the lid top, pins through the slot. The pocket puts
-   the chip on the tube's axis. Hold the board with a small dab of hot glue or double-sided
-   tape, then seal the slot on the underside of the lid with black putty once wired.
-3. Lay the TPU tube gasket, bead up, in the ring recess around the pocket.
-4. Line up the tube's three tabs with the three gaps in the lid collar, drop the tube in, and
+![Case for the daughter board](docs/images/case_board_hero.png)
+
+![Section through the lens and tube](docs/images/case_board_section.png)
+
+You need: a 4 mm half-ball lens (Edmund #45-934 N-BK7, or #21-899 B270), 4 × M2.5 × 18 mm
+screws, a right-angle SMA adapter (male to female) and a straight SMA extender about 20 mm long
+(male to female) for the GPS antenna.
+
+1. **Lens.** Drop the lens into `lens_chimney.stl`, flat side down, from the top: it sits on a
+   ledge that puts its flat face 1.0 mm above the TSL2591's chip. A dab of glue on the very rim
+   (not the dome) keeps it in if the bore is loose.
+2. **Chimney.** Push the TPU chimney ring over the chimney onto its collar. Stand the chimney on
+   the board over the TSL2591 with its notch over C1 (the capacitor just left of the chip).
+3. **MLX90614.** Fit the TPU washer over its cap and put its leads through the board's holes,
+   leaving them long (the can needs to sit about 11 mm above the board).
+4. **Board to lid.** Turn the lid upside down. Set the 4 spacers on the board's corner holes,
+   lower the board onto the lid with the chimney entering its socket and the MLX90614's cap
+   entering its hole, and screw it up with the M2.5 screws into the lid's pilots, snug, not
+   tight: the TPU ring and washer take up the slack. Then push the MLX90614 up until its flange
+   presses the washer, and solder its leads from underneath.
+5. **Harness.** Solder the 7 harness wires (see `pcb/README.md`) and plug their right-angle pins
+   into the UNO Q.
+6. **SMA.** Push the TPU plug onto the SMA jack's thread, flange outwards. Lower the lid onto the
+   base: the jack drops into the slot in the USB-C wall with the plug filling it. Screw the lid
+   down (M3 × 12–16 mm, the lid is 5 mm thick now).
+7. **Antenna.** Outside, screw on the right-angle adapter pointing up, the extender, then the
+   helix antenna, so it stands beside the case clear of the lid. Take the antenna off before you
+   lift the lid.
+
+The tube fits as before:
+
+1. Lay the TPU tube gasket, bead up, in the ring recess around the tube socket.
+2. Line up the tube's three tabs with the three gaps in the lid collar, drop the tube in, and
    twist it **clockwise about 45°** until it stops. The lip ramps down as you turn, so it gets
    firm over the last part of the twist as the gasket squeezes. That pressure is the light
    seal and stops it working loose.
-5. To remove it, twist anticlockwise and lift.
+3. To remove it, twist anticlockwise and lift.
+
+The tube is shorter and slimmer than the breakout version: its field stop is 45 mm above the
+lens, so the field is the same 20° (10° half-width) as before. The lens gathers about 10 times
+the light; recalibrate against your reference after fitting it.
+
+**Checking the lens height (optional).** `lens_chimney_test.stl` has three chimneys with the
+lens 0.8, 1.0 and 1.2 mm above the chip (1, 2 and 3 ribs on the collar). The chip's depth under
+its clear cover is an estimate (`DIE_Z`), so if you want to check: in a dark room, aim the meter
+at a small light 3 m or more away, note the reading straight on, then tilt the meter until the
+reading is 0.75 magnitude fainter (half the light). That angle should be about 9°. Use the
+chimney that comes closest.
+
+**The MLX90614's view.** With its 90° field (the -BAA version) it also sees part of the tube
+beside it, which reads a little warmer than clear sky. Clear-versus-cloudy still shows as a big
+difference; if you want a cleaner sky reading, the MLX90614ESF-BCC (35° field, same pins, 3 V)
+sees past the tube.
 
 **Window.** The glass sits on the TPU window gasket (bead up) in the shallow pocket at the top
 of the tube, and the window cap, which is also the dew shield, clamps it with a bayonet like the
@@ -118,8 +171,8 @@ Turn anticlockwise to take it off and clean the glass.
 
 The lid sits on a tongue along the top of the base walls and is held by 4 screws into the
 inside corner lugs. The holes are counterbored (6.2 mm wide, 2.2 mm deep) so M3 button-head
-(ISO 7380) or low pan-head screws sit below the lid top and the GPS antenna sits flat. Use
-M3 × 10–14 mm; socket-head cap screws are too tall to sit flush.
+(ISO 7380) or low pan-head screws sit below the lid top. Use M3 × 12–16 mm with the 5 mm
+lid; socket-head cap screws are too tall to sit flush.
 
 ## FOV tube rain boot
 
@@ -189,7 +242,8 @@ for an Adafruit LSM9DS1, a Qwiic / STEMMA QT socket and 0.1" I2C pads. The Modul
 on Qwiic. See [pcb/README.md](pcb/README.md) for what's on it and how to order it from JLCPCB,
 assembled.
 
-The case and the sketch don't support the board yet; until they do, wire the sensors as below.
+The case on this branch is built for it (see Assembly above). The sketch doesn't read the
+BMP581 or MLX90614 yet; until it does, the TSL2591 and the GPS should work as before.
 
 ![Daughter board](pcb/images/board-top.png)
 

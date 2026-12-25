@@ -1,19 +1,26 @@
 #!/usr/bin/env python3
 """
-SQM enclosure for an Arduino UNO Q (ABX00173, 4 GB): TSL2591 with a baffled
-field-of-view tube, and a vented, thermally separated pod for a Modulino Thermo.
+SQM enclosure for an Arduino UNO Q (ABX00173, 4 GB) with the SQM daughter board (pcb/,
+v2): the board hangs under the lid on four spacers and is wired to the UNO Q with a short
+harness. A half-ball lens over the TSL2591 sits in a black chimney that rises to the lid, where
+the baffled field-of-view tube twists on. A vented, thermally separated pod holds a Modulino
+Thermo.
 
 Parts (all print without supports in the orientation they are exported):
-  base.stl      - box, standoffs, USB-C window, Modulino pod, mounting ears
+  base.stl         - box, standoffs, USB-C window, SMA slot, Modulino pod, mounting ears
   thermo_panel.stl - louvered pod front panel the Modulino Thermo screws to
-  lid.stl       - lid with lip and TSL2591 header slot (exported upside down)
-  fov_tube.stl  - TSL2591 holder + baffled tube + window seat + dew shield
+  lid.stl          - lid: tube bayonet, lens-chimney socket, MLX90614 opening, spacer pilots
+  fov_tube.stl     - baffled tube + window seat (twists onto the lid)
+  lens_chimney.stl - holds the 4 mm half-ball lens over the TSL2591 and carries the light to the lid
+  lens_chimney_test.stl - three chimneys, lens 0.8 / 1.0 / 1.2 mm above the die (1 / 2 / 3 ribs)
+  shield_spacer.stl - 4 spacers between the daughter board and the lid
 
 Units: mm.  Requires:  pip install manifold3d trimesh numpy
 Run:     python3 sqm_case.py   (writes STLs next to this script)
 
 Coordinates (base): origin = inner floor corner. X runs along the board's long
-edge (USB-C wall at x=0), Y across it, Z up.
+edge (USB-C wall at x=0), Y across it, Z up. Seen from above, +Y is the UNO Q's digital-header
+edge.
 """
 import math, os
 import numpy as np
@@ -33,21 +40,8 @@ BRD_L, BRD_W, PCB_T = 68.58, 53.34, 1.6
 BRD_HOLES = [(13.97, 2.54), (15.24, 50.80), (66.04, 7.62), (66.04, 35.56)]
 STANDOFF_H = 4.0          # PCB underside above floor (bottom-side parts < 2 mm)
 STANDOFF_PILOT = 2.6      # M3 self-tapping (use 2.2 for M2.5)
-# NEO-7M GPS (generic SMA board, ~35 x 25 mm) in a bay on the -Y side of the
-# UNO Q, SMA jack facing +X into the box. The helix antenna (~27.5 x 60 mm,
-# SMA at its base) stands on the lid on an SMA-female bulkhead; a short
-# RG316 pigtail (bulkhead female -> SMA male) runs down to the module.
-GPS_L, GPS_W = 36.0, 26.0         # board length (X, SMA end at +X) and width (Y)
-GPS_PCB_T = 1.6
-GPS_SO_H = 4.0                    # board underside above floor
-GPS_X0 = 6.0                      # header-end board edge from the -X inner wall (clears the corner lug)
-GPS_BAY = GPS_W + 3.5             # bay width added to the box
-ANT_X, ANT_Y = 62.0, 12.0         # antenna / bulkhead position (box coords)
-ANT_D = 27.5                      # antenna body diameter (for clearance checks)
-ANT_H = 60.0                      # antenna height above the lid
-ANT_HOLE = 6.6                    # SMA bulkhead thread is 1/4-36 (6.35 mm)
-
-BX, BY = 1.5, 2.5 + GPS_BAY       # UNO Q offset from inner walls (x = USB-C wall gap)
+BX, BY = 1.5, 7.7                 # UNO Q offset from inner walls (x = USB-C wall gap); the -Y gap
+                                  # keeps the daughter board above it clear of the corner lugs
 
 # USB-C (relative to board origin). Datasheet drawing suggests ~38.5 mm.
 # VERIFY with calipers before printing.
@@ -77,8 +71,40 @@ TBOOT_CAP_GAP = 0.75                 # chimney top below the window cap's bottom
 TBOOT_ROOF_CLR = 0.8                 # roof underside clearance over the collar top
 
 IX = BX + BRD_L + 2.5     # inner length
-IY = BY + BRD_W + 7.6     # inner width: UNO Q edge clears the +Y corner lugs so it drops straight in
-IH = 32.0                 # inner height (8.5 mm headers + Dupont plugs + bend)
+IY = BY + BRD_W + 7.7     # inner width: both boards clear the corner lugs, so they drop straight in
+
+# SQM daughter board (pcb/, v2). Its header holes don't line up with the UNO Q's (v2 has them
+# mirrored), so it hangs under the lid on four spacers and a 7-wire harness goes to the UNO Q.
+# Positions below are in the board's own frame from pcb/scripts/build_board.py (mm, KiCad
+# top view: x from the SMA edge at -27.94 to 40.64, y down the page from -2.54 to 50.8).
+SH_X0 = 2.6               # SMA-end board edge from the USB-C wall's inner face (room for the jack's body)
+SH_Y0 = BY + 50.8         # box y of the board frame's y = 0 line (frame y runs toward -Y)
+HARNESS_CLR = 6.0         # above the UNO Q's headers: right-angle pins + wire (see README)
+UNO_HDR_TOP = STANDOFF_H + PCB_T + 8.5          # top of the UNO Q's female headers
+SH_BOT = UNO_HDR_TOP + HARNESS_CLR              # daughter board underside
+SH_TOP = SH_BOT + PCB_T
+SH_LID_GAP = 12.3         # board top to lid underside: the LSM9DS1 on 8.5 mm sockets is 11.6 mm tall
+IH = SH_TOP + SH_LID_GAP  # inner height (lid underside)
+
+def sh(fx, fy):
+    """Daughter-board frame -> box XY."""
+    return (SH_X0 + 27.94 + fx, SH_Y0 - fy)
+SH_HOLES = [(-13.97, 0.0), (38.1, 5.08), (38.1, 33.02), (-12.7, 48.26)]   # H5-H8 (3.2 mm)
+SH_TSL = (24.0, 12.0)             # U1 TSL25911FN centre
+SH_C1 = (20.8, 12.0)              # its 1 uF capacitor (0603, long axis along y)
+SH_MLX = (30.0, 36.0)             # U3 MLX90614 can centre
+SH_SMA = (-25.54, 41.4)           # J5 edge SMA: axis line (y) and pad position
+SMA_REACH = 9.74                  # jack reaches this far past the board edge (body + 1/4-36 thread)
+SMA_AXIS_DZ = 0.6                 # axis above the board top (centre pin lies on the top pad)
+SMA_SLOT_R = 3.6                  # U-slot in the -X wall (thread 6.35 mm, TPU plug fills it)
+SMA_RECESS = 1.2                  # wall thinned outside round the slot so more thread sticks out
+SPACER_OD, SPACER_ID = 5.0, 2.9   # printed spacers for M2.5 screws
+SPACER_PILOT = 2.1                # M2.5 self-tapping pilot in the lid underside
+SPACER_PILOT_DEPTH = 4.3
+# MLX90614 (TO-39): the cap pushes up through the lid until its flange meets a TPU washer under
+# the lid; solder its leads to the board after that. MEASURE yours.
+MLX_CAP_D, MLX_FLANGE_D, MLX_CAN_H = 8.6, 9.4, 4.4   # cap, flange, flange underside -> cap top
+MLX_WASHER_T = 0.6
 
 # Lid screw lugs, inside the corners. Each starts above the boards on a 45-degree
 # corbel growing out of the two corner walls, so it prints without supports.
@@ -94,25 +120,28 @@ LUG_DEPTH = 13.0          # full-round lug height below the rim (pilot hole live
 # and low pan heads up to ~2.1 mm. The head bears on the full lug below; only the clearance
 # ring at the wall side grazes the air gap above the tongue.
 LID_CB_D, LID_CB_DEPTH = 6.2, 2.2
-LID_T  = 4.0            # lid prints right side up (no lip); located by a tongue on the base
+LID_T  = 5.0            # lid prints right side up (no lip); located by a tongue on the base
 TONGUE_W, TONGUE_H = 1.2, 2.0   # tongue on the inner edge of the base wall tops
 GROOVE_CLR = 0.25               # lid groove clearance around the tongue
 
-# TSL2591 breakout (Adafruit #1980 listing: 19 x 16 mm). Measure yours.
-TSL_BW, TSL_BH = 19.0, 16.0          # board size: X, Y
-TSL_CHIP_DX, TSL_CHIP_DY = 0.0, 1.5  # chip centre offset from board centre
-TSL_PIN_ROW_INSET = 1.4              # header row centre from the -Y board edge
-TSL_PIN_ROW_LEN  = 16.0
-TSL_RELIEF = 2.6                     # clearance above board top for components
-TSL_RELIEF_R = 14.5                  # relief radius at the flange face (covers the board corners)
+# Lens: N-BK7 (Edmund #45-934) or B270 (#21-899) half-ball, 4 mm, flat side down over the
+# TSL2591 in the lens chimney. The ledge sets the flat face LENS_GAP above the light-sensitive die.
+LENS_D, LENS_T = 4.0, 2.0
+DIE_Z = 0.40          # die surface above the board (0.65 mm package, die under ~0.25 mm of clear mould)
+LENS_GAP = 1.0        # flat face above the die (ray-traced: ~10x the light, 8.8 deg HWHM)
+TEST_GAPS = (0.8, 1.0, 1.2)
+TSL_PKG = (2.4, 2.0, 0.65)   # TSL25911FN as placed (x, y, height), plus its pads
+CH_RO = 7.0           # chimney outer radius
+CH_TOP_GAP = 0.6      # chimney top below the lid top (the tube flange sits there)
+CH_COLLAR_R, CH_COLLAR_T = 9.0, 1.4   # collar under the lid; a TPU ring seals it to the lid
+CH_RING_T = 0.8       # that ring's thickness (squashed ~0.3 by the spacers)
 
 # Field of view
 FOV_DEG   = 20.0      # full angle (Unihedron SQM-L is ~20 deg FWHM)
-TUBE_L    = 45.0      # sensor aperture -> field stop distance
-R_SENSOR  = 1.25      # aperture radius just above the chip
+L_OPT     = 45.0      # lens -> field stop distance (as the old tube's sensor aperture -> stop)
 TUBE_BORE = 10.5      # bore radius between baffles
-TUBE_RO   = 16.0      # tube outer radius
-N_BAFFLES = 5
+TUBE_RO   = 13.0      # tube outer radius (slimmer than before so the MLX90614 fits beside it)
+N_BAFFLES = 3
 GLASS_D    = 20.0     # your window glass diameter
 WINDOW_D, WINDOW_T = GLASS_D + 0.4, 2.2   # glass pocket diameter (0.2 mm radial clearance)
 DEW_SHIELD = 15.0     # straight hood above the window
@@ -146,25 +175,25 @@ WB_LUG_IN = TUBE_RO + 0.3                    # lug tip radius
 WB_SLEEVE_R = WB_COLLAR_R + 0.3              # cap sleeve inner radius
 WB_COLLAR_MIN = 1.2                          # collar thickness at its thinnest
 WB_LUG_TIP = 1.5                             # lug height at its tip
-FLANGE_R, FLANGE_T = 22.0, 4.5
+FLANGE_R, FLANGE_T = 14.2, 4.0
 
 # Quarter-turn bayonet: 3 tabs on the flange drop through gaps in a collar on the
 # lid, then a clockwise twist carries them under the collar's lip. The lip ramps
 # down along the twist, pulling the flange onto a TPU gasket (light seal + lock).
 BAY_N        = 3
 BAY_TAB_W    = 30.0     # tab angular width, deg
-BAY_TAB_OUT  = 2.5      # tab radial reach beyond the flange
+BAY_TAB_OUT  = 2.0      # tab radial reach beyond the flange
 BAY_C        = 3.5      # tab top height at the flange edge (45-deg top face)
 BAY_GAP_W    = 36.0     # entry gap angular width, deg
 BAY_TWIST    = 45.0     # clockwise twist to lock, deg
 BAY_RAMP_DEG = 22.0     # ramp length past the gap edge, deg
 BAY_RAMP     = 0.6      # ramp drop (pulls the flange down this much minus clearance)
 BAY_CLR      = 0.25     # tab-to-lip clearance before the ramp
-BAY_WALL     = 3.0      # collar wall thickness
+BAY_WALL     = 2.4      # collar wall thickness
 BAY_LIP_T    = 1.4      # lip thickness at its inner edge
 
 # TPU gasket under the flange (bead design, like the window gasket)
-TG_RIN, TG_ROUT = 15.0, 21.5
+TG_RIN, TG_ROUT = 7.6, 13.7
 TG_BASE, TG_BEAD = 0.4, 0.6     # base sits in a 0.4 mm recess, bead stands 0.6 proud
 TG_SQUASH = BAY_RAMP - BAY_CLR + 0.05   # bead compression when locked (stepped ramp adds ~0.03)
 
@@ -241,7 +270,7 @@ def save(m, name):
 
 LUGS = [(LUG_IN, LUG_IN), (IX - LUG_IN, LUG_IN), (LUG_IN, IY - LUG_IN), (IX - LUG_IN, IY - LUG_IN)]
 LUG_CORNERS = [(0.0, 0.0), (IX, 0.0), (0.0, IY), (IX, IY)]
-TUBE_C = (IX / 2, IY / 2)                         # tube axis = chip position
+TUBE_C = sh(*SH_TSL)                              # tube axis = TSL2591 position
 LID_TOP = IH + LID_T
 BAY_RCI = FLANGE_R + BAY_TAB_OUT + 0.4          # collar inner wall radius
 BAY_RCO = BAY_RCI + BAY_WALL                    # collar outer radius
@@ -329,23 +358,30 @@ def make_base():
         lug = Manifold.batch_hull([disc, tip]) + cyl(x, y, z_full, IH, LUG_R)
         lug = lug ^ box(-1, -1, -F, IX + 1, IY + 1, IH)        # (corner fillet is solid wall anyway)
         so.append(lug - cyl(x, y, z_full + 0.5, IH + 1, STANDOFF_PILOT / 2))
-    # GPS cradle: side rails with ledges under the long edges, corner stops at
-    # both ends (kept clear of the header pins and the SMA jack). Board drops
-    # in; a strip of double-sided foam tape on the ledges holds it.
-    gy0 = 1.5
-    gx0, gx1 = GPS_X0, GPS_X0 + GPS_L
-    lip = GPS_SO_H + 2.0
-    for ya, yb in ((gy0 - 1.6 - CLR, gy0 - CLR), (gy0 + GPS_W + CLR, gy0 + GPS_W + 1.6 + CLR)):
-        so.append(box(gx0, ya, -0.01, gx1, yb, lip))                                    # rails
-    so.append(box(gx0 + 4.0, gy0 - CLR - 0.01, -0.01, gx1 - 4.0, gy0 + 1.5, GPS_SO_H))  # ledges
-    so.append(box(gx0 + 4.0, gy0 + GPS_W - 1.5, -0.01, gx1 - 4.0, gy0 + GPS_W + CLR + 0.01, GPS_SO_H))
-    for xa, xb in ((gx0 - CLR - 1.6, gx0 - CLR), (gx1 + CLR, gx1 + CLR + 1.6)):        # end stops
-        for ya, yb in ((gy0 - 1.6 - CLR, gy0 + 3.0), (gy0 + GPS_W - 3.0, gy0 + GPS_W + 1.6 + CLR)):
-            so.append(box(xa, ya, -0.01, xb, yb, lip))
     for hx, hy in BRD_HOLES:
         so.append(cyl(BX + hx, BY + hy, -0.01, STANDOFF_H, 3.0)
                   - cyl(BX + hx, BY + hy, 0.5, STANDOFF_H + 1, STANDOFF_PILOT / 2))
-    return base + union(so)
+    # the daughter board's SMA jack comes out through a U-slot in the USB-C wall (open at the
+    # top, so the jack drops in with the lid); the wall is thinned outside so more thread shows
+    return (base + union(so)) - sma_slot(clr=0.0) - sma_recess()
+
+
+def sma_axis():
+    """(y, z) of the SMA jack's axis in box coordinates."""
+    return sh(*SH_SMA)[1], SH_TOP + SMA_AXIS_DZ
+
+def sma_slot(clr=0.0, z_top=None):
+    """U-slot through the -X wall: round bottom under the jack's thread, open to the wall top."""
+    y, z = sma_axis()
+    r = SMA_SLOT_R + clr
+    zt = IH + TONGUE_H + 1 if z_top is None else z_top
+    return (xcyl(-W - 1, 1, y, z, r) + box(-W - 1, y - r, z, 1, y + r, zt))
+
+def sma_recess():
+    """Shallow pocket on the wall's outside round the slot (the TPU plug's flange fills it)."""
+    y, z = sma_axis()
+    r = SMA_SLOT_R + 2.2
+    return xcyl(-W - 1, -W + SMA_RECESS, y, z, r) + box(-W - 1, y - r, z, -W + SMA_RECESS, y + r, IH + TONGUE_H + 1)
 
 
 # ---------------------------------------------------------------- Modulino panel
@@ -424,17 +460,19 @@ def make_lid():
     cut.append(rbox(g0, g0, IH - 1, IX - g0, IY - g0, IH + TONGUE_H + 0.3, (CORNER_R - W) - g0)
                - rbox(g1, g1, IH - 2, IX - g1, IY - g1, IH + TONGUE_H + 1, (CORNER_R - W) - g1))
     tx, ty = TUBE_C
-    # TSL2591 pocket (board top flush with the lid top, chip on the tube axis) + header slot
-    bcx, bcy = tx - TSL_CHIP_DX, ty - TSL_CHIP_DY
-    cut.append(box(bcx - TSL_BW / 2 - CLR, bcy - TSL_BH / 2 - CLR, LID_TOP - PCB_T,
-                   bcx + TSL_BW / 2 + CLR, bcy + TSL_BH / 2 + CLR, LID_TOP + 1))
-    py = bcy - TSL_BH / 2 + TSL_PIN_ROW_INSET
-    cut.append(box(bcx - TSL_PIN_ROW_LEN / 2, py - 1.8, IH - 1,
-                   bcx + TSL_PIN_ROW_LEN / 2, py + 1.8, LID_TOP + 1))
+    # socket for the lens chimney (its collar and TPU ring seal against the lid underside)
+    cut.append(cyl(tx, ty, IH - 1, LID_TOP + 1, CH_RO + 0.2))
     # recess that locates the flange gasket
     cut.append(cyl(tx, ty, LID_TOP - TG_BASE, LID_TOP + 1, TG_ROUT + 0.2)
                - cyl(tx, ty, LID_TOP - TG_BASE - 1, LID_TOP + 2, TG_RIN - 0.2))
-    cut.append(cyl(ANT_X, ANT_Y, IH - 1, LID_TOP + 1, ANT_HOLE / 2))   # SMA bulkhead
+    # MLX90614: the cap goes up through the lid, its flange stops on a TPU washer underneath
+    mx, my = sh(*SH_MLX)
+    cut.append(cyl(mx, my, IH - 1, LID_TOP + 1, MLX_CAP_D / 2 + 0.15))
+    cut.append(cyl(mx, my, LID_TOP - 0.6, LID_TOP + 0.01, MLX_CAP_D / 2 + 0.15, MLX_CAP_D / 2 + 0.75))  # chamfer
+    # blind pilots for the daughter board's spacer screws (1 mm of lid left above them)
+    for hx, hy in SH_HOLES:
+        x, y = sh(hx, hy)
+        cut.append(cyl(x, y, IH - 1, IH + SPACER_PILOT_DEPTH, SPACER_PILOT / 2))
     return (lid - union(cut)) + bayonet_collar().translate([tx, ty, 0])
 
 def make_tube_gasket():
@@ -447,10 +485,22 @@ def make_tube_gasket():
 
 
 # ---------------------------------------------------------------- FOV tube
+def lens_z(gap=LENS_GAP):
+    """Lens flat face height in box coordinates."""
+    return SH_TOP + DIE_Z + gap
+
 def tube_geometry():
-    r_top = TUBE_L * math.tan(math.radians(FOV_DEG / 2))
+    """(field-stop radius, bore start, field stop) in tube coordinates (flange underside z = 0).
+    The stop sits L_OPT above the lens, so the field matches the old 45 mm tube."""
+    r_top = L_OPT * math.tan(math.radians(FOV_DEG / 2))
     z0 = FLANGE_T
-    return r_top, z0, z0 + TUBE_L
+    h0 = tube_pose()[0] - lens_z()                  # lens -> locked flange underside
+    return r_top, z0, L_OPT - h0
+
+def env_r(h):
+    """Radius of the cone holding every ray that can reach the lens, h above the lens."""
+    r_top = L_OPT * math.tan(math.radians(FOV_DEG / 2))
+    return LENS_D / 2 + (r_top - LENS_D / 2) * h / L_OPT
 
 def make_tube():
     """Local coords: tube axis at x=y=0, flange underside (sits on lid) at z=0."""
@@ -466,12 +516,8 @@ def make_tube():
         body = body + (tab_ring ^ sector(FLANGE_R + BAY_TAB_OUT + 1, c - BAY_TAB_W / 2, c + BAY_TAB_W / 2, -1, BAY_C + 1))
 
     cut = []
-    # component relief over the TSL2591 (the board stays in the lid; the tube turns
-    # over it, so the relief is round: a cylinder plus a 45-degree cone)
-    r_rel = TSL_RELIEF_R
-    cut.append(cyl(0, 0, -1, TSL_RELIEF, r_rel - TSL_RELIEF))
-    cut.append(cyl(0, 0, -0.01, TSL_RELIEF, r_rel, r_rel - TSL_RELIEF))
-    cut.append(cyl(0, 0, 0, z0 + 0.01, R_SENSOR))
+    h0 = tube_pose()[0] - lens_z()
+    cut.append(cyl(0, 0, -1, z0 + 0.01, env_r(h0 + z0) + 0.4))      # opening above the chimney
     cut.append(cyl(0, 0, z0, zf, TUBE_BORE))
     cut.append(cyl(0, 0, zf, w["z_rim"] + 1, WINDOW_D / 2))          # glass + gasket pocket
     tube = body - union(cut)
@@ -484,9 +530,8 @@ def make_tube():
                 - cyl(0, 0, zb - 1, z_t + 1, r_in))
     rings = []
     for i in range(1, N_BAFFLES + 1):
-        zr = TUBE_L * i / (N_BAFFLES + 1)
-        env = R_SENSOR + (r_top - R_SENSOR) * zr / TUBE_L + 0.4
-        rings.append(ring(z0 + zr, env))
+        zr = z0 + (zf - z0) * i / (N_BAFFLES + 1)
+        rings.append(ring(zr, env_r(zr + h0) + 0.4))
     rings.append(ring(zf, r_top))
     return tube + union(rings)
 
@@ -507,7 +552,7 @@ def win_geometry():
 def beam_r(z):
     """Radius of the cone holding every ray that can reach the sensor, at height z (tube coords)."""
     r_top, _, zf = tube_geometry()
-    return r_top + (r_top + R_SENSOR) / TUBE_L * (z - zf)
+    return r_top + (r_top + LENS_D / 2) / L_OPT * (z - zf)
 
 def window_collar():
     """Collar round the tube top: 3 entry gaps, a 45-degree underside that ramps down along the
@@ -645,6 +690,64 @@ def make_gasket():
     return base + bead
 
 
+# ---------------------------------------------------------------- daughter-board parts
+def make_chimney(gap=LENS_GAP, ribs=0):
+    """Lens chimney, local coords: z = 0 on the board top, axis on the TSL2591, +x as in the box.
+    It holds the half-ball flat side down on a ledge `gap` above the die, rises to just under the
+    lid top through the lid's socket, and its collar presses a TPU ring against the lid's
+    underside (light seal). Stepped bore: each step's flat face looks up, like a baffle.
+    Prints as exported: board end on the bed, no supports."""
+    z_top = LID_TOP - CH_TOP_GAP - SH_TOP
+    z_flat = DIE_Z + gap                              # lens flat face = ledge top
+    z_ring = IH - SH_TOP - (CH_RING_T - 0.3)          # collar top (ring squashed 0.3 mm)
+    z_c0 = z_ring - CH_COLLAR_T
+    body = (cyl(0, 0, 0, z_top, CH_RO)
+            + cyl(0, 0, z_c0, z_ring, CH_COLLAR_R)
+            + cyl(0, 0, z_c0 - (CH_COLLAR_R - CH_RO), z_c0 + 0.01, CH_RO, CH_COLLAR_R))   # 45-degree underside
+    for k in range(ribs):                             # 1 / 2 / 3 ribs mark the test heights
+        a = math.radians(90 + 25 * k)
+        body = body + cyl((CH_COLLAR_R + 0.4) * math.cos(a), (CH_COLLAR_R + 0.4) * math.sin(a), z_c0, z_ring, 0.7)
+    lr = LENS_D / 2
+    cut = [cyl(0, 0, -1, z_flat - 0.45, 2.0),                       # over the chip and its pads
+           cyl(0, 0, z_flat - 0.46, z_flat + 0.01, 2.0, lr - 0.4),   # 45-degree roof: the ledge prints
+           cyl(0, 0, z_flat, z_flat + LENS_T + 0.1, lr + 0.03)]      # lens pocket (snug)
+    cx, cy = SH_C1[0] - SH_TSL[0], -(SH_C1[1] - SH_TSL[1])
+    cut.append(box(cx - 0.75, cy - 1.6, -1, cx + 0.75, cy + 1.6, 1.25))  # notch for C1 and its pads
+    # stepped bore above the lens: each step clears the ray envelope at its own top
+    z, lz = z_flat + LENS_T + 0.1, z_flat
+    while z < z_top + 0.5:
+        z1 = min(z + 2.5, z_top + 1)
+        cut.append(cyl(0, 0, z - 0.01, z1, env_r(z1 - lz) + 0.4))
+        z = z1
+    return body - union(cut)
+
+def make_chimney_test():
+    """Three chimneys with the lens 0.8 / 1.0 / 1.2 mm above the die (1 / 2 / 3 ribs)."""
+    parts = [make_chimney(g, k + 1).translate([k * (2 * CH_COLLAR_R + 6), 0, 0]) for k, g in enumerate(TEST_GAPS)]
+    return union(parts)
+
+def ring_part(r_in, r_out, t):
+    return cyl(0, 0, 0, t, r_out) - cyl(0, 0, -1, t + 1, r_in)
+
+def make_spacer():
+    return ring_part(SPACER_ID / 2, SPACER_OD / 2, SH_LID_GAP)
+
+def make_sma_plug():
+    """TPU plug that fills the SMA slot round the jack's thread, in box coordinates. Prints as
+    exported after mirroring (outer face on the bed)."""
+    y, z = sma_axis()
+    squeeze = 0.15
+    r = SMA_SLOT_R + squeeze
+    zt = IH + TONGUE_H                                 # flush with the tongue: the lid's groove caps it
+    inner = (xcyl(-W + SMA_RECESS - 0.01, 0.0, y, z, r)
+             + box(-W + SMA_RECESS - 0.01, y - r, z, 0.0, y + r, IH))
+    tongue = box(-TONGUE_W, y - r, IH - 0.01, 0.0, y + r, zt)
+    rf = SMA_SLOT_R + 2.2 + squeeze
+    flange = (xcyl(-W, -W + SMA_RECESS, y, z, rf) + box(-W, y - rf, z, -W + SMA_RECESS, y + rf, IH))
+    plug = inner + tongue + flange
+    return plug - xcyl(-W - 1, 1, y, z, 3.0)          # thread is 6.35 mm: 0.18 mm squeeze
+
+
 # ---------------------------------------------------------------- run
 if __name__ == "__main__":
     base, lid, tube = make_base(), make_lid(), make_tube()
@@ -657,6 +760,13 @@ if __name__ == "__main__":
     save(make_gasket(), "window_gasket_TPU.stl")
     save(make_usb_boot()[0], "usb_boot_TPU.stl")
     save(make_tube_boot(), "tube_boot_TPU.stl")
+    save(make_chimney(), "lens_chimney.stl")
+    save(make_chimney_test(), "lens_chimney_test.stl")
+    save(make_spacer(), "shield_spacer.stl")
+    save(ring_part(CH_RO + 0.25, CH_COLLAR_R - 0.3, CH_RING_T), "chimney_ring_TPU.stl")
+    save(ring_part(MLX_CAP_D / 2 + 0.2, MLX_FLANGE_D / 2 + 1.5, MLX_WASHER_T), "mlx_washer_TPU.stl")
+    plug = make_sma_plug().rotate([0, -90, 0])
+    save(plug.translate([-plug.bounding_box()[0], -plug.bounding_box()[1], -plug.bounding_box()[2]]), "sma_plug_TPU.stl")
     # panel printed outer face down: rotate so +X (outer face) becomes the bed
     panel = make_panel().rotate([0, 90, 0])
     save(panel.translate([0, 0, -panel.bounding_box()[2]]), "thermo_panel.stl")
@@ -664,4 +774,5 @@ if __name__ == "__main__":
     print(f"inner box {IX:.1f} x {IY:.1f} x {IH:.1f} mm")
     print(f"outer (excl. pod/lugs/ears) {IX+2*W:.1f} x {IY+2*W:.1f} x {IH+F+LID_T:.1f} mm")
     print(f"field stop radius {r_top:.2f} mm -> FOV {FOV_DEG:.0f} deg, "
-          f"full vignetting at {2*math.degrees(math.atan((r_top+R_SENSOR)/TUBE_L)):.1f} deg")
+          f"full vignetting at {2*math.degrees(math.atan((r_top+LENS_D/2)/L_OPT)):.1f} deg; "
+          f"tube stop {zf:.1f} mm above its flange")
