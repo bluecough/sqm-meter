@@ -110,8 +110,8 @@ and a 7-wire harness joins it to the UNO Q (wiring in [pcb/README.md](pcb/README
 ![Section through the lens and tube](docs/images/case_board_section.png)
 
 You need: a 4 mm half-ball lens (Edmund #45-934 N-BK7, or #21-899 B270), 4 × M2.5 × 18 mm
-screws, a right-angle SMA adapter (male to female) and a straight SMA extender about 20 mm long
-(male to female) for the GPS antenna.
+screws, and a short SMA patch cable (SMA male at the case end; a right-angle plug lets the cable
+run down the wall) to the GPS antenna.
 
 1. **Lens.** Drop the lens into `lens_chimney.stl`, flat side down, from the top: it sits on a
    ledge that puts its flat face 1.0 mm above the TSL2591's chip. A dab of glue on the very rim
@@ -130,9 +130,10 @@ screws, a right-angle SMA adapter (male to female) and a straight SMA extender a
 6. **SMA.** Push the TPU plug onto the SMA jack's thread, flange outwards. Lower the lid onto the
    base: the jack drops into the slot in the USB-C wall with the plug filling it. Screw the lid
    down (M3 × 12–16 mm, the lid is 5 mm thick now).
-7. **Antenna.** Outside, screw on the right-angle adapter pointing up, the extender, then the
-   helix antenna, so it stands beside the case clear of the lid. Take the antenna off before you
-   lift the lid.
+7. **Antenna.** Outside, screw the patch cable onto the jack (about 6 mm of thread shows past
+   the wall), finger-tight plus an eighth of a turn. Tie the cable to the mounting ear below so
+   its weight doesn't hang on the jack, and wrap the joint in self-amalgamating tape if it's
+   outdoors. Unscrew the cable before you lift the lid.
 
 The tube fits as before:
 
