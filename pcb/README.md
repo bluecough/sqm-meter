@@ -15,9 +15,9 @@ jumper wires: the board plugs straight into the UNO Q's headers.
 
 The Modulino Thermo stays on the UNO Q's own Qwiic connector, as now.
 
-JLCPCB solders the TSL2591, NEO-M8N, BMP581, the Qwiic socket and all the small parts. You
-solder the UNO Q headers, the SMA jack, the MLX90614 and, if you want them, the LSM9DS1 sockets
-and a backup-cell lead.
+JLCPCB solders the TSL2591, NEO-M8N, BMP581, the SMA jack, the Qwiic socket and all the small
+parts. You solder the UNO Q headers, the MLX90614 and, if you want them, the LSM9DS1 sockets and a
+backup-cell lead.
 
 Everything runs from the UNO Q's 3.3 V pin and shares the header I2C bus (the SDA / SCL pins
 next to AREF), with 4.7 kΩ pull-ups on the board (R1, R2). A4 and A5 are left unconnected: on
@@ -30,9 +30,10 @@ the Modulino Thermo, on its own Qwiic bus, 0x44). No clashes.
 
 The NEO-M8N's antenna input goes to an edge-launch **SMA jack** (J5) on the left edge, through a
 47 pF DC block, so the SMA cable or adapter you use with the NEO-7M plugs straight in. The jack
-straddles the board edge (centre pin on top, ground legs top and bottom) and is soldered by hand:
-use a Samtec SMA-J-P-H-ST-EM1, the part the footprint is drawn for, or another edge-launch SMA
-jack for 1.6 mm boards with the same 5.66 mm ground-leg spacing.
+straddles the board edge (centre pin on top, ground legs top and bottom). It's in the assembly
+files as the Samtec SMA-J-P-H-ST-EM1 (LCSC C5199907), the part the footprint is drawn for. If
+JLCPCB won't fit it, or it's out of stock, buy the same part (DigiKey, Mouser) and solder it
+yourself; another edge-launch SMA jack for 1.6 mm boards with 5.66 mm ground-leg spacing also fits.
 
 - **Passive antenna:** leave **ANT PWR** (JP6) open.
 - **Active antenna** (one that takes power through the cable, like most helix and puck GPS
@@ -93,7 +94,9 @@ Files are in `fab/`:
 1. Upload `sqm-shield-gerbers.zip`. Board size reads 68.6 x 53.3 mm.
 2. Turn on **PCB Assembly**, top side, then upload the BOM and CPL.
 3. Check stock. The extended parts are the TSL25911FN (C176812), NEO-M8N-0 (C6330769), BMP581
-   (C5362283), Qwiic socket (C160404), BAT54C (C37704) and 27 nH inductor (C98072).
+   (C5362283), SMA jack (C5199907), Qwiic socket (C160404), BAT54C (C37704) and 27 nH inductor
+   (C98072). The SMA jack's legs are soldered on both sides of the board, so JLCPCB's review may
+   ask for its hand-soldering option at a small extra cost.
 4. In the placement preview, check each chip's pin-1 dot sits on the board's pin-1 mark (U1
    TSL2591, U2 BMP581, U4 NEO-M8N, D1 BAT54C), and that the Qwiic socket's opening faces the
    board's right edge. JLC's rotation convention differs for some packages; rotate in the preview
@@ -106,6 +109,7 @@ Parts placed by JLC:
 | U1 | TSL25911FN light sensor | C176812 |
 | U2 | BMP581 pressure sensor | C5362283 |
 | U4 | NEO-M8N-0 GPS module | C6330769 |
+| J5 | Samtec SMA-J-P-H-ST-EM1 edge-launch SMA jack | C5199907 |
 | J4 | JST SM04B-SRSS-TB (Qwiic) | C160404 |
 | D1 | BAT54C | C37704 |
 | L1 | 27 nH 0603 | C98072 |
@@ -123,7 +127,6 @@ You solder (through-hole):
 | Ref | Part |
 |---|---|
 | A1 | male headers to plug into the UNO Q: 1x10, 1x8, 1x8, 1x6, 2.54 mm, pins pointing down |
-| J5 | edge-launch SMA jack for 1.6 mm boards (Samtec SMA-J-P-H-ST-EM1) |
 | U3 | MLX90614ESF-BAA (3 V version) |
 | J6, J7 | optional: 1x9 and 1x5 female sockets, 2.54 mm, for the LSM9DS1 |
 | J3 | optional 1x4 header |
@@ -131,7 +134,7 @@ You solder (through-hole):
 
 ## Assembly notes
 
-- **SMA jack:** slide it onto the board edge so the centre pin lies on the centre pad, solder the
+- **SMA jack** (if you fit it yourself): slide it onto the board edge so the centre pin lies on the centre pad, solder the
   centre pin and the two ground legs on top, then the two ground legs underneath.
 - **MLX90614:** the pads are labelled SCL, SDA, VDD, VSS. Match them to the pin drawing in the
   Melexis datasheet (it shows the bottom view and where the tab is) before soldering, and keep

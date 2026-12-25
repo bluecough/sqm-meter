@@ -12,4 +12,5 @@ BAT54C,D1,SOT-23,C37704,"BAT54C dual Schottky, common cathode, SOT-23"
 BMP581,U2,Bosch_LGA-10_2x2mm_P0.5mm,C5362283,"Bosch BMP581 pressure sensor, LGA-10 2x2"
 NEO-M8N-0,U4,ublox_NEO,C6330769,u-blox NEO-M8N GNSS module
 Qwiic,J4,JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal,C160404,JST SM04B-SRSS-TB side-entry 4-pin (Qwiic / STEMMA QT)
+SMA edge,J5,SMA_Samtec_SMA-J-P-X-ST-EM1_EdgeMount,C5199907,Samtec SMA-J-P-H-ST-EM1 edge-launch SMA jack (straddles the board edge)
 TSL25911FN,U1,AMS_TSL25911FN,C176812,"ams TSL25911FN light sensor, ODFN-6"
