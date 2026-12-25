@@ -1,0 +1,12 @@
+[Unit]
+Description=SQM meter Wi-Fi setup hotspot (starts only when the board has no network)
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/bin/sqm-wifi-setup.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

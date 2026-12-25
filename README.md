@@ -225,6 +225,51 @@ WiFi is set on the board, not in the code:
 sudo nmcli device wifi connect "SSID" password "PASSWORD"
 ```
 
+or from a phone, with the setup hotspot below.
+
+### Wi-Fi setup from a phone
+
+When the board has no network (no Wi-Fi saved yet, or the saved one is out of reach), it starts
+its own Wi-Fi network, **SQM-Setup-XXXX**, so whoever has the meter can set it up without a
+keyboard or App Lab:
+
+1. Join **SQM-Setup-XXXX** on a phone, with the password on the meter's label. The setup page
+   opens by itself; if it doesn't, open any `http://` address.
+2. Pick your network, type its password and tap **Join**.
+3. The setup network closes and the board joins yours. Put the phone back on your network and
+   open `http://<board>.local:5001`. If the board can't join, the setup network comes back in
+   about a minute and the page says why (usually a wrong password).
+
+It waits 2 minutes after startup (5 minutes if the Wi-Fi drops later, so a router restart
+doesn't set it off). While it's up, it gives a saved network another try every 10 minutes
+unless someone is using the page. The board has one Wi-Fi radio, so the hotspot only runs while
+it's off your network. It works on iPhone and Android, with nothing to install.
+
+The setup network has its own password, made on the board at install and kept in
+`/etc/sqm-wifi-setup.json` (root only). Wi-Fi passwords typed into the page go straight into
+the board's NetworkManager settings (root only) and are never logged.
+
+Install once (it prints the setup network's name and password: put those on the case label):
+
+```bash
+scp board/sqm-wifi-setup.py board/sqm-wifi-setup.service arduino@<board-ip>:/tmp/
+ssh -t arduino@<board-ip> 'test -x /usr/sbin/dnsmasq || sudo apt-get install -y dnsmasq-base; \
+  sudo install -m 755 /tmp/sqm-wifi-setup.py /usr/local/bin/ && \
+  sudo install -m 644 /tmp/sqm-wifi-setup.service /etc/systemd/system/ && \
+  sudo /usr/local/bin/sqm-wifi-setup.py --show && \
+  sudo systemctl daemon-reload && sudo systemctl enable --now sqm-wifi-setup'
+```
+
+Try it without forgetting your Wi-Fi: this turns the hotspot on for 3 minutes, then the board
+rejoins your network (your SSH session drops meanwhile):
+
+```bash
+ssh arduino@<board-ip> 'sudo systemd-run --unit sqm-wifi-test /usr/local/bin/sqm-wifi-setup.py --test 180'
+```
+
+Show the label details again with `sudo sqm-wifi-setup.py --show`; see what it did with
+`journalctl -u sqm-wifi-setup` (or `-u sqm-wifi-test` for a test run).
+
 ## Endpoints
 
 | Port | What |
