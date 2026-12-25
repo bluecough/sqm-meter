@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """SQM daughter board for the Arduino UNO Q: generates pcb/sqm-shield.kicad_pcb (unrouted).
 
-Coordinates below are in the UNO footprint's own frame (mm): y = 0 is the power/analog header
-row, y = 48.26 the digital header row, x runs from the USB edge (-27.94) to the far edge (40.64).
+Coordinates below are in the board's own frame (mm, KiCad top view, y down the page): x runs
+from the USB edge (-27.94) to the far edge (40.64); y = 0 is the digital header row and
+y = 48.26 the power/analog row, as on the UNO Q seen from above with its USB-C on the left.
+
+v2 (ordered Dec 2026) took its header and hole positions from KiCad's Arduino_UNO_R3
+footprint, which is drawn as seen from underneath, so its rows were swapped (mirrored) and it
+can't plug in. v3 puts them where the UNO Q has them; the parts stay where they were.
 Run with KiCad 7's python: python3 build_board.py <out.kicad_pcb>
 """
 import sys
@@ -62,20 +67,22 @@ def place(lib, name, ref, value, x, y, rot=0, pads=None, side="F", show_value=Fa
 
 # ------------------------------------------------------------------ UNO Q headers
 # Four male headers on the underside (plastic under the board, pins pointing down into the UNO Q's
-# sockets), at the UNO R3 positions, plus the UNO's four mounting holes. Pin positions and names
-# come from KiCad's Arduino_UNO_R3 footprint (frame origin = its pin 1).
+# sockets), at the UNO R3 positions, plus the UNO's four mounting holes, as seen from above:
+# digital row at the top (y = 0), power/analog row at the bottom (y = 48.26). Same x as the
+# UNO R3 drawing (frame x = drawing x - 27.94); frame y = 50.8 - drawing y.
+PWR_Y, DIG_Y = 48.26, 0.0
 UNO_NETS = {   # (x, y) of each header pin in the frame -> net
-    (7.62, 0.0): "+3V3", (10.16, 0.0): "+5V", (12.7, 0.0): "GND", (15.24, 0.0): "GND",
-    (35.56, 48.26): "GPS_TX", (33.02, 48.26): "GPS_RX", (30.48, 48.26): "GPS_PPS",   # D0 D1 D2
-    (27.94, 48.26): "TSL_INT", (25.4, 48.26): "IMU_INT", (22.86, 48.26): "BMP_INT",  # D3 D4 D5
-    (-1.52, 48.26): "GND", (-6.6, 48.26): "SDA", (-9.14, 48.26): "SCL",
+    (7.62, PWR_Y): "+3V3", (10.16, PWR_Y): "+5V", (12.7, PWR_Y): "GND", (15.24, PWR_Y): "GND",
+    (35.56, DIG_Y): "GPS_TX", (33.02, DIG_Y): "GPS_RX", (30.48, DIG_Y): "GPS_PPS",   # D0 D1 D2
+    (27.94, DIG_Y): "TSL_INT", (25.4, DIG_Y): "IMU_INT", (22.86, DIG_Y): "BMP_INT",  # D3 D4 D5
+    (-1.52, DIG_Y): "GND", (-6.6, DIG_Y): "SDA", (-9.14, DIG_Y): "SCL",
     # A4/A5 are a separate I2C bus on the UNO Q (not tied to SDA/SCL as on an R3): left open
 }
 HEADERS = [   # ref, pins, first pin (x, y), step along x
-    ("J9", 8, (0.0, 0.0), 2.54),        # power: NC IOREF RESET 3V3 5V GND GND VIN
-    ("J10", 6, (22.86, 0.0), 2.54),     # A0..A5
-    ("J11", 10, (-9.14, 48.26), 2.54),  # SCL SDA AREF GND D13..D8
-    ("J12", 8, (17.78, 48.26), 2.54),   # D7..D0
+    ("J9", 8, (0.0, PWR_Y), 2.54),      # power: NC IOREF RESET 3V3 5V GND GND VIN
+    ("J10", 6, (22.86, PWR_Y), 2.54),   # A0..A5
+    ("J11", 10, (-9.14, DIG_Y), 2.54),  # SCL SDA AREF GND D13..D8
+    ("J12", 8, (17.78, DIG_Y), 2.54),   # D7..D0
 ]
 for ref, n, (x0, y0), dx in HEADERS:
     fp = place("Connector_PinHeader_2.54mm", f"PinHeader_1x{n:02d}_P2.54mm_Vertical", ref,
@@ -90,7 +97,7 @@ for ref, n, (x0, y0), dx in HEADERS:
     xs = sorted(round(pcbnew.ToMM(pd.GetPosition())[0] - OFF[0], 2) for pd in fp.Pads())
     assert abs(xs[0] - min(x0, x0 + dx * (n - 1))) < 0.01 and abs(xs[-1] - max(x0, x0 + dx * (n - 1))) < 0.01, (ref, xs)
     fp.Reference().SetVisible(False)
-for k, (hx, hy) in enumerate([(-13.97, 0.0), (38.1, 5.08), (38.1, 33.02), (-12.7, 48.26)]):
+for k, (hx, hy) in enumerate([(-13.97, PWR_Y), (38.1, 50.8 - 7.62), (38.1, 50.8 - 35.56), (-12.7, DIG_Y)]):
     h = place("MountingHole", "MountingHole_3.2mm_M3", f"H{k + 5}", "M3", hx, hy)
     h.Reference().SetVisible(False)
 
@@ -104,7 +111,7 @@ place("Resistor_SMD", "R_0603_1608Metric", "R3", "10k", 31.0, 24.5, rot=0,
       pads={"1": "+3V3", "2": "TSL_INT"})
 
 # ------------------------------------------------------------------ bulk 3.3 V capacitor at the header
-place("Capacitor_SMD", "C_0603_1608Metric", "C3", "10uF", 7.6, 4.2, rot=0,
+place("Capacitor_SMD", "C_0603_1608Metric", "C3", "10uF", 2.6, PWR_Y - 4.2, rot=0,
       pads={"1": "+3V3", "2": "GND"})
 
 # ------------------------------------------------------------------ MLX90614 (TO-39, own lid opening)
@@ -244,7 +251,7 @@ for k, (hx, hy) in enumerate([(2.54, 2.54), (30.48, 2.54), (2.54, 17.78), (30.48
     h = place("MountingHole", "MountingHole_2.7mm_M2.5", f"H{k + 1}", "M2.5", IMU0[0] + hx, IMU0[1] - hy)
     h.Reference().SetVisible(False)
 # any Qwiic / STEMMA QT breakout: JST SH 4-pin, GND 3V3 SDA SCL, cable out of the right edge
-place("Connector_JST", "JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal", "J4", "Qwiic", 37.3, 16.5, rot=90,
+place("Connector_JST", "JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal", "J4", "Qwiic", 37.3, 22.8, rot=90,
       pads={"1": "GND", "2": "+3V3", "3": "SDA", "4": "SCL", "MP": "GND"})
 # and 0.1" pads for anything else: 3V3 GND SDA SCL
 place("Connector_PinHeader_2.54mm", "PinHeader_1x04_P2.54mm_Vertical", "J3", "I2C", 14.0, 27.0, rot=90, pads={
@@ -257,8 +264,9 @@ for fp in board.GetFootprints():
             p.SetNet(net(SENSOR_INT[p.GetNetname()]))
 
 # ------------------------------------------------------------------ outline (UNO shield shape)
-pts = [(-27.94, -2.54), (38.1, -2.54), (38.1, 0.0), (40.64, 2.54), (40.64, 35.31), (38.1, 37.85),
-       (38.1, 49.28), (36.58, 50.8), (-27.94, 50.8)]
+pts = [(x, PWR_Y - y) for x, y in
+       [(-27.94, -2.54), (38.1, -2.54), (38.1, 0.0), (40.64, 2.54), (40.64, 35.31), (38.1, 37.85),
+        (38.1, 49.28), (36.58, 50.8), (-27.94, 50.8)]]
 for a, b in zip(pts, pts[1:] + pts[:1]):
     s = pcbnew.PCB_SHAPE(board)
     s.SetShape(pcbnew.SHAPE_T_SEGMENT)
@@ -331,7 +339,7 @@ for k, nm in enumerate(["SDOM", "SDOAG", "CSM", "CSAG", "SDA", "SCL", "GND", "3V
     text(nm, IMU0[0] + 6.35 + 2.54 * k, IMU0[1] - 6.0, 0.8, rot=90)
 for k, nm in enumerate(["DEN", "INT2", "INT1", "DRDY", "INTM"]):
     text(nm, IMU0[0] + 11.43 + 2.54 * k, IMU0[1] - 13.6, 0.8, rot=90)
-text("Qwiic", 37.3, 10.8, 0.8)
+text("Qwiic", 37.3, 17.1, 0.8)
 # GPS
 text("NEO-M8N GPS", NEO[0], NEO[1] - 9.6, 0.8)
 text("GPS ANT (SMA)", -22.8, RFY + 4.5, 0.8)
@@ -346,8 +354,8 @@ for x, a, b in [(32.2, "TSL", "D3"), (28.4, "IMU", "D4"), (24.6, "BMP", "D5")]:
     text(a, x, 42.1, 0.8)
     text(b, x, 43.2, 0.8)
 text("INT", 21.2, 45.2, 0.8)
-text("SQM daughter board v2", 6.0, 45.4, 0.8, bold=True)
-text("SQM daughter board v2", -10.0, 28.0, 1.4, layer=pcbnew.B_SilkS, bold=True)
+text("SQM daughter board v3", 11.5, 45.4, 0.8, bold=True)
+text("SQM daughter board v3", -10.0, 28.0, 1.4, layer=pcbnew.B_SilkS, bold=True)
 text("github.com/bluecough/sqm-meter", -10.0, 30.5, 0.8, layer=pcbnew.B_SilkS)
 text("TSL2591 NEO-M8N BMP581 MLX90614", -10.0, 32.3, 0.8, layer=pcbnew.B_SilkS)
 

@@ -5,6 +5,47 @@ jumper wires: the board plugs straight into the UNO Q's headers.
 
 ![Top](images/board-top.png)
 
+## v2 and v3
+
+**v2** (the boards ordered in December 2026) has its UNO Q header holes and mounting holes
+mirrored: they were taken from KiCad's `Arduino_UNO_R3` footprint, which is drawn as seen from
+underneath. Its power/analog row is along the top edge and its digital row along the bottom, the
+other way round from the UNO Q, so **v2 can't plug in**. Everything else on v2 works: it
+hangs under the lid on four spacers and connects to the UNO Q with a 7-wire harness (below).
+The case in `cad/` on this branch is built for that. v2's order files are in commit `b3c4a3f`.
+
+**v3** (the files in `fab/` now) puts the headers and holes where the UNO Q has them, seen from
+above with its USB-C on the left: digital row along the top, power/analog along the bottom.
+The parts stay where they were; the Qwiic socket moved 6 mm and C3 sits by the 3.3 V pin.
+Header pins and holes are checked against the UNO R3 drawing (3V3, SCL, SDA, D0, D1, D2
+all land on the UNO Q's own pins). v3 plugs straight in; it needs its own case layout, not made
+yet.
+
+## v2 in the case: the harness
+
+Solder 7 wires, about 15 cm long, into v2's header holes (from underneath, solder on top). At
+the UNO Q end, use **right-angle** 2.54 mm male header pins (they sit only ~3 mm above the
+sockets, under the board): a 3-pin piece for D2 D1 D0, a 2-pin piece for SCL SDA, and a 4-pin
+piece for 3V3 5V GND GND with the 5V pin snipped off.
+
+Hold v2 component side up with the SMA jack on the left. The **top** edge has 14 holes (8 then
+6), the **bottom** edge 18 (10 then 8). Count holes from the left of each group:
+
+| v2 hole | Wire to UNO Q pin |
+|---|---|
+| top edge, group of 8, hole 4 | **3V3** |
+| top edge, group of 8, hole 6 | **GND** |
+| bottom edge, group of 10, hole 1 | **SCL** (next to AREF on the UNO Q) |
+| bottom edge, group of 10, hole 2 | **SDA** |
+| bottom edge, group of 8, hole 6 | **D2** (GPS PPS) |
+| bottom edge, group of 8, hole 7 | **D1** (UNO Q TX, to the GPS's RX) |
+| bottom edge, group of 8, hole 8 | **D0** (UNO Q RX, from the GPS's TX) |
+
+Leave the 5V hole (top edge, group of 8, hole 5) unconnected. The interrupt holes (bottom edge,
+group of 8, holes 3 to 5 = D5, D4, D3) only matter if you bridge the INT jumpers. Before
+powering up, check with a meter that 3V3 and GND on the board aren't shorted, and that each wire
+reaches the right UNO Q pin.
+
 | Part | How it's fitted | Connection |
 |---|---|---|
 | **TSL2591 light sensor** | the ams **TSL25911FN** chip itself, centred under the light tube | I2C 0x29, INT to D3 (jumper) |
@@ -162,6 +203,6 @@ python3 finish_board.py unrouted.kicad_pcb board.ses ../sqm-shield.kicad_pcb drc
 cd .. && sh scripts/export_fab.sh                   # gerbers, drill, BOM, CPL into fab/
 ```
 
-`scripts/routed.ses` is the routing used for the files in `fab/`; pass it instead of
+`scripts/routed.ses` is the routing used for the files in `fab/` (v3); pass it instead of
 `board.ses` to rebuild exactly this board. Or open `sqm-shield.kicad_pcb` in KiCad 7 or later and
 edit it directly. DRC shows no clearance errors or unconnected pads.

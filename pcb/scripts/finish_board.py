@@ -114,6 +114,7 @@ for layer in (pcbnew.F_Cu, pcbnew.B_Cu):
     z.SetPadConnection(pcbnew.ZONE_CONNECTION_THERMAL)
     z.SetThermalReliefGap(pcbnew.FromMM(0.3))
     z.SetThermalReliefSpokeWidth(pcbnew.FromMM(0.35))
+    z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_ALWAYS)   # drop copper islands no pad ties to ground
     o = z.Outline()
     o.NewOutline()
     m = pcbnew.FromMM(0.5)
@@ -123,6 +124,53 @@ for layer in (pcbnew.F_Cu, pcbnew.B_Cu):
     b.Add(z)
 
 pcbnew.ZONE_FILLER(b).Fill(b.Zones())
+
+
+def stitch():
+    """Ground-stitching via in every pour piece on one side, at a spot well inside the pours on
+    both sides, so no piece of the ground pour is left on its own."""
+    zs = {z.GetLayer(): z for z in b.Zones() if not z.GetIsRuleArea()}
+    added = 0
+    for la, lb in ((pcbnew.F_Cu, pcbnew.B_Cu), (pcbnew.B_Cu, pcbnew.F_Cu)):
+        fa, fb = zs[la].GetFilledPolysList(la), zs[lb].GetFilledPolysList(lb)
+        for i in range(fa.OutlineCount()):
+            piece = pcbnew.SHAPE_POLY_SET()
+            piece.AddOutline(fa.Outline(i))
+            for j in range(fa.HoleCount(i)):
+                piece.AddHole(fa.Hole(i, j))
+            if piece.Area() < pcbnew.FromMM(1) ** 2 * 4:
+                continue
+            if any(v.GetClass() == "PCB_VIA" and v.GetNetname() == "GND" and piece.Contains(v.GetPosition())
+                   for v in b.GetTracks()):
+                continue
+            inner = piece.CloneDropTriangulation()
+            inner.Deflate(pcbnew.FromMM(0.55), 16)
+            spot = None
+            for k in range(inner.OutlineCount()):
+                for n in range(inner.Outline(k).PointCount()):
+                    pt = inner.Outline(k).CPoint(n)
+                    if fb.Contains(pt) and fb.Collide(pt, pcbnew.FromMM(0.0)) and \
+                       all(fb.Contains(pcbnew.VECTOR2I(pt.x + dx, pt.y + dy))
+                           for dx, dy in ((550000, 0), (-550000, 0), (0, 550000), (0, -550000))):
+                        spot = pt
+                        break
+                if spot:
+                    break
+            if spot is None:
+                continue
+            v = pcbnew.PCB_VIA(b)
+            v.SetPosition(pcbnew.VECTOR2I(spot.x, spot.y))
+            v.SetWidth(pcbnew.FromMM(0.6)); v.SetDrill(pcbnew.FromMM(0.3))
+            v.SetLayerPair(pcbnew.F_Cu, pcbnew.B_Cu); v.SetNet(gnd)
+            b.Add(v)
+            added += 1
+    return added
+
+
+n_st = stitch()
+if n_st:
+    pcbnew.ZONE_FILLER(b).Fill(b.Zones())
+print("stitching vias added:", n_st)
 b.Save(out)
 pcbnew.WriteDRCReport(b, rpt, pcbnew.EDA_UNITS_MILLIMETRES, True)
 print(open(rpt).read()[-1500:])
