@@ -527,6 +527,8 @@
       <span id="alTag" class="tag">–</span></h2>
     <dl class="kv" style="max-width:640px;margin-top:0">
       <dt>Tonight's forecast</dt><dd id="alVerdict">–</dd>
+      <dt class="alx">Seeing</dt><dd class="alx" id="alSeeing">–</dd>
+      <dt class="alx">Your sky</dt><dd class="alx" id="alSky">–</dd>
       <dt>Daily check</dt><dd id="alWhen">–</dd>
       <dt>Last check</dt><dd id="alChecked">–</dd>
       <dt>Last alert sent</dt><dd id="alSent">–</dd>
@@ -1872,6 +1874,8 @@ async function loadAlert() {
   $("alTag").className = "tag " + (on ? "good" : a.enabled ? "warn" : "");
   $("alVerdict").textContent = !v.ok ? v.error : !v.best ? (v.dark_left_h ? `not clear: no hour of the dark at or under ${a.max_cloud}%` : "no astronomical darkness left tonight")
     : `${v.clear ? "clear" : "not clear enough"}: ${alClock(v.best[0])}–${alClock(v.best[1])} (${v.clear_h} h) at or under ${a.max_cloud}%`;
+  $("alSeeing").textContent = v.seeing_text || (v.ok ? "no seeing forecast yet" : "–");
+  $("alSky").textContent = v.sky_text || (v.ok ? "no estimate yet: needs a night of clear dark readings with a known location" : "–");
   $("alWhen").textContent = `${a.after}${a.tz ? " (" + a.tz + ")" : ""}${a.checking ? " · passed for tonight" : ""}`;
   $("alChecked").textContent = a.checked_night === a.night && a.checked_t ? `${alClock(a.checked_t)} · ${a.checked_result}` : "not yet tonight";
   $("alSent").textContent = a.sent_t ? new Date(a.sent_t * 1000).toLocaleString(undefined, { month: "short", day: "numeric" }) + " " + alClock(a.sent_t) : "never";

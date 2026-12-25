@@ -8,13 +8,21 @@ and aerosol optical depth (haze, smoke and dust: sky transparency). Open-Meteo b
 models with recent observations (radar-based nowcasts in North America), so it can miss a light local shower, but
 it reliably knows rain that has fallen over the area.
 
+For the clear-sky alert it also keeps the last 30 hours of cloud cover (to pick last night's
+clear hours for the Bortle estimate) and asks 7Timer! (free, no key, 3-hourly) for its
+astronomical seeing and transparency forecast.
+
 The location is rounded to 0.01 degrees (about 1 km) before it is sent. Turn the lookup off
 with POST /api/settings/weather {"enabled": false}.
 """
 import json, threading, time, urllib.error, urllib.parse, urllib.request
+from datetime import datetime, timezone
 
 URL = "https://api.open-meteo.com/v1/forecast"
 AQ_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
+ASTRO_URL = "https://www.7timer.info/bin/api.pl"
+ASTRO_POLL_S = 3 * 3600   # 7Timer updates its run every 6 h; 3-hourly steps
+PAST_CLOUD_H = 30         # hours of past cloud cover kept: covers last night from an afternoon check
 JET_AHEAD_H = 12          # hours of the upper-air forecast to look ahead (tonight)
 FORECAST_H = 30           # hourly forecast fetched: covers tonight from an afternoon check
 POLL_S = 3600             # once an hour
@@ -85,6 +93,7 @@ class Weather:
         self.lock = threading.Lock()
         self.data, self.error, self.fetched, self.key = None, None, 0.0, None
         self.aq, self.aq_error, self.aq_fetched = None, None, 0.0
+        self.astro, self.astro_error, self.astro_fetched = None, None, 0.0
         self.wake = threading.Event()
 
     def start(self):
@@ -110,6 +119,12 @@ class Weather:
                     with self.lock:
                         self.aq_error = f"{type(e).__name__}: {e}"
                     wait = RETRY_S
+                if self.now() - self.astro_fetched > ASTRO_POLL_S:
+                    try:
+                        self._fetch_astro()
+                    except Exception as e:  # 7Timer is slow or down now and then: keep the rest
+                        with self.lock:
+                            self.astro_error = f"{type(e).__name__}: {e}"
             self.wake.wait(wait)
             self.wake.clear()
 
@@ -126,7 +141,7 @@ class Weather:
                 "current": "precipitation,rain,showers,snowfall,weather_code,cloud_cover,"
                            "wind_speed_10m,wind_direction_10m,wind_gusts_10m",
                 "wind_speed_unit": "kmh", "hourly": hourly,
-                "past_hours": PAST_H, "forecast_hours": FORECAST_H,
+                "past_hours": PAST_CLOUD_H, "forecast_hours": FORECAST_H,
                 "timezone": "GMT", "timeformat": "unixtime"})
             req = urllib.request.Request(f"{URL}?{q}", headers={"User-Agent": "sqm-meter"})
             with urllib.request.urlopen(req, timeout=10) as r:
@@ -158,6 +173,9 @@ class Weather:
                          "last_wet_t": max(wet_hours) if wet_hours else None,
                          "jet_kmh": jet_now[1] if jet_now else None, "jet_dir": jet_now[2] if jet_now else None,
                          "jet_max_kmh": max(ahead) if ahead else None,
+                         "jet_hours": [(t, v) for t, v, _ in jet if t > now - 3600],
+                         "past_clouds": [(t, c) for t, c in zip(hr.get("time", []), hr.get("cloud_cover", []))
+                                         if c is not None and now - PAST_CLOUD_H * 3600 < t <= now + 300],
                          "clouds": [(t, c, lo, mi, hi) for t, c, lo, mi, hi in zip(
                              hr.get("time", []), hr.get("cloud_cover", []), hr.get("cloud_cover_low") or [None] * 99,
                              hr.get("cloud_cover_mid") or [None] * 99, hr.get("cloud_cover_high") or [None] * 99)
@@ -180,6 +198,56 @@ class Weather:
             self.aq = {"aqi": cur.get("us_aqi"), "pm2_5": cur.get("pm2_5"), "pm10": cur.get("pm10"),
                        "aod": cur.get("aerosol_optical_depth"), "dust": cur.get("dust")}
             self.aq_fetched, self.aq_error = self.now(), None
+
+    def _fetch_astro(self):
+        s = self.site()
+        if not s:
+            return
+        q = urllib.parse.urlencode({"lon": round(s[1], 2), "lat": round(s[0], 2),
+                                    "product": "astro", "output": "json"})
+        req = urllib.request.Request(f"{ASTRO_URL}?{q}", headers={"User-Agent": "sqm-meter"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            d = json.load(r)
+        init = datetime.strptime(str(d["init"]), "%Y%m%d%H").replace(tzinfo=timezone.utc).timestamp()
+        ok = lambda v: isinstance(v, int) and 1 <= v <= 8
+        rows = [(init + p["timepoint"] * 3600, p.get("seeing"), p.get("transparency"))
+                for p in d.get("dataseries", []) if isinstance(p.get("timepoint"), int)]
+        rows = [(t, se if ok(se) else None, tr if ok(tr) else None) for t, se, tr in rows]
+        with self.lock:
+            self.astro = rows
+            self.astro_fetched, self.astro_error = self.now(), None
+
+    def astro_forecast(self):
+        """[(t, seeing 1-8, transparency 1-8)] from 7Timer, or [] when unknown or old."""
+        if not self.enabled():
+            return []
+        with self.lock:
+            a, t = self.astro, self.astro_fetched
+        return list(a or []) if a and self.now() - t <= ASTRO_POLL_S * 2 + 3600 else []
+
+    def astro_status(self):
+        with self.lock:
+            return None if self.astro else (self.astro_error or "waiting for the first 7Timer lookup")
+
+    def past_clouds(self):
+        """[(t, cloud %)] for the last 30 hours, or [] when unknown or old."""
+        if not self.enabled():
+            return []
+        with self.lock:
+            d, fetched = self.data, self.fetched
+        if not d or self.now() - fetched > MAX_AGE_S:
+            return []
+        return list(d.get("past_clouds") or [])
+
+    def jet_hours(self):
+        """[(t, 250 hPa wind km/h)] hourly ahead, or []."""
+        if not self.enabled():
+            return []
+        with self.lock:
+            d, fetched = self.data, self.fetched
+        if not d or self.now() - fetched > MAX_AGE_S:
+            return []
+        return list(d.get("jet_hours") or [])
 
     def cloud_status(self):
         """Why there's no cloud forecast, in words (None when there is one)."""

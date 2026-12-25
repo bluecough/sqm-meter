@@ -62,6 +62,7 @@ from arduino.app_utils import App, Bridge
 import alpaca
 import mcp_server as mcp
 import trends
+import skyest
 import timesrc
 import weather
 import postcodes
@@ -1370,6 +1371,110 @@ def site_tz():
 def _clock(t):
     return datetime.fromtimestamp(t, site_tz()).strftime("%I:%M %p").lstrip("0")
 
+sky_cache = {}
+
+def sky_estimate(now):
+    """Bortle estimate from last night's clear dark hours, Moon-corrected; falls back to the last
+    good one saved (a cloudy night, or no log). None when there has never been one."""
+    d = night_of(now) - timedelta(days=1)
+    path = os.path.join(LOG_DIR, f"sqm_{d.isoformat()}.csv")
+    try:
+        st = os.stat(path)
+    except OSError:
+        st = None
+    if st:
+        clouds = WX.past_clouds()
+        key = [path, st.st_size, st.st_mtime, len(clouds), round(current_offset(), 3)]
+        if sky_cache.get("key") != key:
+            est = None
+            try:
+                _, conv, site = trend_inputs()
+                rows = trends.read_rows(path, conv)
+                where = trends._site(rows, site)
+                if where:
+                    trends.annotate(rows, where)
+                    midnight = datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp() + 86400 \
+                        - where[1] / 15.0 * 3600
+                    illum, _ = trends.moon_illum(midnight)
+                    est = skyest.estimate(rows, illum, clouds, trends.DARK_SUN_ALT)
+            except Exception:
+                traceback.print_exc()
+            sky_cache.update(key=key)
+            if est:
+                est["night"] = d.isoformat()
+                saved = settings.get("sky_estimate") or {}
+                # a cloud-checked estimate always wins; an unchecked one only replaces another unchecked
+                if est["clear_checked"] or not saved.get("clear_checked") or saved.get("night") == est["night"]:
+                    with lock:
+                        settings["sky_estimate"] = est
+                        save_settings()
+    return settings.get("sky_estimate")
+
+def _night_label(night, now):
+    if not night:
+        return ""
+    if night == (night_of(now) - timedelta(days=1)).isoformat():
+        return "last night"
+    try:
+        return datetime.strptime(night, "%Y-%m-%d").strftime("%b %d").replace(" 0", " ")
+    except ValueError:
+        return night
+
+def sky_outlook(v, tn, now):
+    """Seeing, transparency and expected sky brightness for tonight's best clear window
+    (or the dark that's left when nothing is clear): {seeing, sky, seeing_text, sky_text}."""
+    a, b = (v["best"][0], v["best"][1]) if v.get("best") else \
+        next(((max(x, now), y) for x, y in (tn.get("dark") or []) if y > now), (None, None))
+    out = {"seeing": None, "sky": None, "seeing_text": None, "sky_text": None}
+    if a is None:
+        return out
+    # seeing: 7Timer, plus the jet stream from Open-Meteo
+    codes = skyest.window_codes(WX.astro_forecast(), a, b)
+    jet = [kmh for t, kmh in WX.jet_hours() if a - 1800 <= t <= b + 1800]
+    jet_kn = round(max(jet) / weather.KMH_PER_KN) if jet else None
+    se, tr = codes["seeing"], codes["transparency"]
+    out["seeing"] = {"source": "7Timer" if se else None, "seeing_code": se,
+                     "seeing_arcsec": skyest.SEEING.get(se), "seeing": skyest.seeing_word(se),
+                     "seeing_best_code": codes["seeing_best"], "seeing_worst_code": codes["seeing_worst"],
+                     "transparency_code": tr, "transparency": skyest.transparency_word(tr),
+                     "transparency_mag_per_airmass": skyest.TRANSPARENCY.get(tr),
+                     "jet_max_kn": jet_kn, "jet_seeing": weather.jet_rating(jet_kn)}
+    parts = []
+    if se:
+        lo, hi = skyest.seeing_word(codes["seeing_best"]), skyest.seeing_word(codes["seeing_worst"])
+        rng = f", {lo} to {hi} through the night" if lo != hi else ""
+        parts.append(f"Seeing {skyest.seeing_word(se)}, about {skyest.SEEING[se]} (7Timer{rng})")
+    if jet_kn is not None:
+        parts.append(("jet stream" if parts else "Jet stream") + f" up to {jet_kn} kn ({weather.jet_rating(jet_kn)})")
+    if tr:
+        parts.append(f"transparency {skyest.transparency_word(tr)}")
+    if parts:
+        out["seeing_text"] = ", ".join(parts) + "."
+    # expected sky: the site's Moon-free sky with tonight's Moon added
+    est = sky_estimate(now)
+    site = current_site()
+    if est and site:
+        times = [a + i * 600 for i in range(int((b - a) // 600) + 1)]
+        _, moon_alts = trends.sky_alts(times, site[0], site[1])
+        illum = tn.get("moon_illum") or 0.0
+        down, up = skyest.expected(est["mpsas"], moon_alts, illum)
+        src = _night_label(est.get("night"), now)
+        how = ("clear hours" if est.get("clear_checked") else "dark hours") + \
+            (", Moon-corrected" if est.get("moon_corrected") else "")
+        out["sky"] = {"bortle": est["bortle"], "bortle_words": skyest.BORTLE_WORDS.get(est["bortle"]),
+                      "site_mpsas": est["mpsas"], "expected_moon_down": down, "expected_moon_up": up,
+                      "from_night": est.get("night"), "clear_checked": est.get("clear_checked"),
+                      "moon_corrected_minutes": est.get("moon_corrected"), "minutes": est.get("minutes")}
+        if down is not None and up is not None:
+            exp = f"about {down:.1f} mag/arcsec\u00b2 with the Moon down, {up:.1f} while it's up"
+        elif up is not None:
+            exp = f"about {up:.1f} mag/arcsec\u00b2 with the Moon up"
+        else:
+            exp = f"about {down:.1f} mag/arcsec\u00b2"
+        out["sky_text"] = (f"Expected sky: {exp}. Bortle {est['bortle']} "
+                           f"({skyest.BORTLE_WORDS.get(est['bortle'])}), from {src}'s {how}.")
+    return out
+
 def alert_verdict(now=None):
     """Tonight's clear-sky verdict from the Open-Meteo hourly cloud forecast."""
     now = now or wallclock()
@@ -1388,6 +1493,10 @@ def alert_verdict(now=None):
              moonless_h=round(sum(b - a for a, b in (tn.get("dark_moonless") or []) if b > now) / 3600, 1),
              forecast=[{"t": t, "cloud": cl, "low": lo, "mid": mi, "high": hi} for t, cl, lo, mi, hi in fc
                     if any(a - 3600 <= t < b for a, b in (tn.get("dark") or []))])
+    try:
+        v.update(sky_outlook(v, tn, now))
+    except Exception:                                  # never lose the alert over the extras
+        traceback.print_exc()
     return v
 
 def alert_text(v, test=False):
@@ -1397,6 +1506,11 @@ def alert_text(v, test=False):
             if site else None)
     if test:
         title, text = "SQM meter test", "Test message from the SQM meter's clear-sky alert."
+        if v:                                          # preview tonight's extras
+            text += " Tonight:" if v.get("seeing_text") or v.get("sky_text") else ""
+            for k in ("seeing_text", "sky_text"):
+                if v.get(k):
+                    text += " " + v[k]
     else:
         a, b, worst = v["best"]
         moon = v.get("moon_illum")
@@ -1405,6 +1519,9 @@ def alert_text(v, test=False):
         if moon is not None:
             text += f" Moon {round(moon * 100)}% lit"
             text += f", {v['moonless_h']:.1f} h dark with the Moon down." if v.get("moonless_h") else ", up all the dark hours."
+        for k in ("seeing_text", "sky_text"):
+            if v.get(k):
+                text += " " + v[k]
         title = "Clear sky tonight"
     return title, text, link
 
@@ -1429,7 +1546,8 @@ def alert_send(v, test=False):
                            json.dumps({"title": title, "message": text, "url": link,
                                        "url_title": "Astrospheric forecast", "source": "sqm-meter",
                                        "kind": "test" if test else "clear-sky",
-                                       "night": None if test else v.get("night")}))
+                                       "night": None if test else v.get("night"),
+                                       "seeing": (v or {}).get("seeing"), "sky": (v or {}).get("sky")}))
                 alerts.mqtt_publish(c["host"], c["port"], c["topic"], payload, user=c["user"] or None,
                                     password=c["password"] or None, tls=bool(c["tls"]),
                                     client_id="sqm-meter-alert")
@@ -1570,7 +1688,11 @@ def act_alert_settings(body):
 def act_alert_test(body):
     if not alert_channels():
         raise ValueError("switch on MQTT or Pushover and fill in its settings first")
-    res = alert_send(None, test=True)
+    try:
+        v = alert_verdict()
+    except Exception:
+        v = None
+    res = alert_send(v if v and v.get("ok") else None, test=True)
     errs = {k: e for k, e in res.items() if e}
     with lock:
         upd = {"last_error": "; ".join(f"{k}: {e}" for k, e in errs.items()) or None}

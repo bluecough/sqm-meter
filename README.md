@@ -32,6 +32,7 @@ applab/sqm-meter/        the Arduino App Lab app — copy this folder to the boa
     ├── weather.py       nearby rain / snow / fog from Open-Meteo, to tell rain from dew
     ├── postcodes.py     ZIP code / postcode lookup by country (zippopotam.us)
     ├── alerts.py        clear-sky alert: MQTT publish and Pushover
+    ├── skyest.py        alert extras: Bortle estimate (Moon-corrected), expected sky, seeing words
     └── index.html
 cad/
 ├── sqm_case.py          parametric enclosure (generates the case STLs)
@@ -688,6 +689,28 @@ The forecast comes from Open-Meteo rather than Astrospheric: Astrospheric's fore
 only available through its paid Pro API. The alert carries a link to Astrospheric's forecast
 for the location in use so you can check its cloud, seeing and transparency maps.
 
+**Seeing and your sky.** The message also says what to expect in the clear stretch:
+
+- **Seeing** and **transparency** from [7Timer!](https://www.7timer.info)'s free ASTRO
+  forecast (3-hourly; seeing in arcseconds, e.g. "average, about 1.25–1.5″"), plus the strongest
+  jet-stream wind from Open-Meteo (strong winds aloft blur the image). Seeing forecasts are
+  rough: treat them as a hint.
+- **Expected sky brightness and Bortle class**, from the meter's own readings. The board takes
+  last night's astronomical darkness on the hours Open-Meteo says were clear (30% cloud or
+  less), and takes the Moon's light out of each minute with the Krisciunas & Schaefer moonlight
+  model, from the Moon's height and how much of it was lit. Minutes when the Moon gave more
+  than three quarters of the light are skipped, since the model is only good to about 20%. The
+  median is your sky without the Moon, and its Bortle class. Tonight's Moon is then added back
+  to give the brightness to expect with the Moon down and while it's up.
+  After a cloudy night, or one too moonlit to use, the last good estimate is kept, and the
+  message names the night it came from. The first estimate needs one night with at least 30
+  usable minutes and a known location. Bortle classes are from zenith readings: 1 at 21.99
+  mag/arcsec² or darker, 2 at 21.89, 3 at 21.69, 4 at 20.49, 5 at 19.50, 6 at 18.94, 7 at 18.38,
+  8–9 brighter.
+
+The card shows both lines under tonight's forecast, and **Send a test** includes them so you can
+see what tonight's alert would say.
+
 **MQTT.** Enter the broker's address, port (1883, or 8883 with TLS), username, password and a
 topic (`sqm/alerts/clear-sky` by default). The board publishes once at QoS 1, not retained. Use the broker's IP address if you can: the
 app runs in a container that can't look up `.local` names the usual way, so for those it asks
@@ -696,9 +719,15 @@ The message is JSON by default:
 
 ```json
 {"title": "Clear sky tonight",
- "message": "Clear sky forecast tonight: 9:10 PM to 2:00 AM (4.8 h of astronomical darkness with cloud at or below 12%). Moon 23% lit, 3.1 h dark with the Moon down.",
+ "message": "Clear sky forecast tonight: 9:10 PM to 2:00 AM (4.8 h of astronomical darkness with cloud at or below 12%). Moon 23% lit, 3.1 h dark with the Moon down. Seeing good, about 1–1.25″ (7Timer), jet stream up to 35 kn (good), transparency good. Expected sky: about 20.3 mag/arcsec² with the Moon down, 19.9 while it's up. Bortle 5 (suburban sky), from last night's clear hours, Moon-corrected.",
  "url": "https://www.astrospheric.com/?Latitude=…&Longitude=…&Loc=Forecast",
- "url_title": "Astrospheric forecast", "source": "sqm-meter", "kind": "clear-sky", "night": "2026-12-24"}
+ "url_title": "Astrospheric forecast", "source": "sqm-meter", "kind": "clear-sky", "night": "2026-12-24",
+ "seeing": {"source": "7Timer", "seeing_code": 4, "seeing_arcsec": "1–1.25″", "seeing": "good",
+            "seeing_best_code": 4, "seeing_worst_code": 4, "transparency_code": 3, "transparency": "good",
+            "transparency_mag_per_airmass": "0.4–0.5", "jet_max_kn": 35, "jet_seeing": "good"},
+ "sky": {"bortle": "5", "bortle_words": "suburban sky", "site_mpsas": 20.26, "expected_moon_down": 20.26,
+         "expected_moon_up": 19.9, "from_night": "2026-12-23", "clear_checked": true,
+         "moon_corrected_minutes": 148, "minutes": 212}}
 ```
 
 or plain text (`title: message url`) if you pick that. A test message has `"kind": "test"`.
