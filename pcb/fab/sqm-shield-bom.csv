@@ -9,8 +9,7 @@ Comment,Designator,Footprint,LCSC Part #,Description
 4.7k,"R1,R2",R_0603_1608Metric,C23162,4.7k 1% 0603
 47pF,C9,C_0603_1608Metric,C1671,47pF 50V C0G 0603 (antenna DC block)
 BAT54C,D1,SOT-23,C37704,"BAT54C dual Schottky, common cathode, SOT-23"
-BMP388,U2,Bosch_BMP388_LGA-10_2x2mm_P0.5mm,C779278,"Bosch BMP388 pressure sensor, LGA-10 2x2"
+BMP581,U2,Bosch_LGA-10_2x2mm_P0.5mm,C5362283,"Bosch BMP581 pressure sensor, LGA-10 2x2"
 NEO-M8N-0,U4,ublox_NEO,C6330769,u-blox NEO-M8N GNSS module
 Qwiic,J4,JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal,C160404,JST SM04B-SRSS-TB side-entry 4-pin (Qwiic / STEMMA QT)
 TSL25911FN,U1,AMS_TSL25911FN,C176812,"ams TSL25911FN light sensor, ODFN-6"
-U.FL,J5,U.FL_Hirose_U.FL-R-SMT-1_Vertical,C88373,Hirose U.FL-R-SMT-1(10) antenna connector
