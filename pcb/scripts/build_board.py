@@ -63,7 +63,7 @@ def place(lib, name, ref, value, x, y, rot=0, pads=None, side="F", show_value=Fa
 uno = place("Module", "Arduino_UNO_R3_WithMountingHoles", "A1", "UNO Q headers", 0, 0, pads={
     "4": "+3V3", "5": "+5V", "6": "GND", "7": "GND", "29": "GND",
     "15": "GPS_TX", "16": "GPS_RX", "17": "GPS_PPS",
-    "18": "TSL_INT", "19": "ACC_INT", "20": "BMP_INT",
+    "18": "TSL_INT", "19": "IMU_INT", "20": "BMP_INT",
     "31": "SDA", "32": "SCL",
     # A4/A5 (13/14) are a separate I2C bus on the UNO Q (not tied to SDA/SCL as on an R3): left open
 })
@@ -81,14 +81,7 @@ place("Capacitor_SMD", "C_0603_1608Metric", "C1", "1uF", TSL[0] - 3.2, TSL[1], r
 place("Resistor_SMD", "R_0603_1608Metric", "R3", "10k", 31.0, 24.5, rot=0,
       pads={"1": "+3V3", "2": "TSL_INT"})
 
-# ------------------------------------------------------------------ LIS3DH accelerometer (I2C 0x18)
-ACC = (5.0, 13.0)
-place("Package_LGA", "LGA-16_3x3mm_P0.5mm_LayoutBorder3x5y", "U2", "LIS3DHTR", *ACC, pads={
-    "1": "+3V3", "14": "+3V3", "8": "+3V3",           # VDD_IO, VDD, CS high = I2C
-    "5": "GND", "10": "GND", "12": "GND", "7": "GND",  # SA0 low = 0x18
-    "4": "SCL", "6": "SDA", "11": "ACC_INT"})
-place("Capacitor_SMD", "C_0603_1608Metric", "C2", "100nF", ACC[0] + 3.4, ACC[1] - 2.0, rot=90,
-      pads={"1": "+3V3", "2": "GND"})
+# ------------------------------------------------------------------ bulk 3.3 V capacitor at the header
 place("Capacitor_SMD", "C_0603_1608Metric", "C3", "10uF", 7.6, 4.2, rot=0,
       pads={"1": "+3V3", "2": "GND"})
 
@@ -106,28 +99,136 @@ place("Resistor_SMD", "R_0603_1608Metric", "R2", "4.7k", 26.5, 27.0, rot=90,
       pads={"1": "+3V3", "2": "SDA"})
 
 # ------------------------------------------------------------------ interrupts to D3/D4/D5 (bridge to use)
-for i, (ref, nm, x) in enumerate([("JP3", "TSL_INT", 32.2), ("JP4", "ACC_INT", 28.4), ("JP5", "BMP_INT", 24.6)]):
+for ref, nm, x in [("JP3", "TSL_INT", 32.2), ("JP4", "IMU_INT", 28.4), ("JP5", "BMP_INT", 24.6)]:
     place("Jumper", "SolderJumper-2_P1.3mm_Open_Pad1.0x1.5mm", ref, nm, x, 45.2, rot=90,
           pads={"1": nm + "_S", "2": nm})
-# the sensor side of each interrupt jumper
-SENSOR_INT = {"TSL_INT": "TSL_INT_S", "ACC_INT": "ACC_INT_S", "BMP_INT": "BMP_INT_S"}
+SENSOR_INT = {"TSL_INT": "TSL_INT_S"}       # TSL side of its jumper (set on U1/R3 below)
 
-# ------------------------------------------------------------------ module sockets
-# NEO-7M GPS: 1x5 female socket, VCC GND TXD RXD PPS. The module lies face up over the left of the
-# board with its header end here and its SMA end towards the USB-C edge; pin 1 (VCC) is the lowest.
-place("Connector_PinSocket_2.54mm", "PinSocket_1x05_P2.54mm_Vertical", "J1", "NEO-7M GPS", 10.0, 41.08, rot=180, pads={
-    "1": "+3V3", "2": "GND", "3": "GPS_TX", "4": "GPS_RX", "5": "GPS_PPS"})
-# Adafruit BMP388 (3966): 1x8 female socket, VIN 3Vo GND SCK SDO SDI CS INT
-place("Connector_PinSocket_2.54mm", "PinSocket_1x08_P2.54mm_Vertical", "J2", "BMP388", -6.22, 7.0, rot=-90, pads={
-    "1": "+3V3", "3": "GND", "4": "SCL", "6": "SDA", "8": "BMP_INT_S"})
-# spare I2C pads for later
+
+# ------------------------------------------------------------------ BMP388 (chip, Bosch LGA-10 2x2 mm)
+def bmp388(ref, x, y):
+    """Bosch BMP388 land pattern, as on Adafruit's BMP388 board (top view, pin 1 top right)."""
+    fp = pcbnew.FOOTPRINT(board)
+    fp.SetFPID(pcbnew.LIB_ID("SQM", "Bosch_BMP388_LGA-10_2x2mm_P0.5mm"))
+    fp.SetReference(ref)
+    fp.SetValue("BMP388")
+    fp.SetAttributes(pcbnew.FP_SMD)
+    board.Add(fp)
+    fp.SetPosition(at(x, y))                       # place first; children below use board coordinates
+    ox, oy = x + OFF[0], y + OFF[1]
+
+    def P(a, b):
+        return pcbnew.VECTOR2I(MM(ox + a), MM(oy + b))
+    top = [("1", 0.25, -0.75), ("2", -0.25, -0.75), ("6", -0.25, 0.75), ("7", 0.25, 0.75)]
+    side = [("3", -0.7625, -0.5), ("4", -0.7625, 0.0), ("5", -0.7625, 0.5),
+            ("8", 0.7625, 0.5), ("9", 0.7625, 0.0), ("10", 0.7625, -0.5)]
+    for num, px, py, sx, sy in [(n, a, b, 0.25, 0.275) for n, a, b in top] + [(n, a, b, 0.275, 0.25) for n, a, b in side]:
+        pad = pcbnew.PAD(fp)
+        pad.SetNumber(num)
+        pad.SetShape(pcbnew.PAD_SHAPE_RECT)
+        pad.SetAttribute(pcbnew.PAD_ATTRIB_SMD)
+        pad.SetLayerSet(pad.SMDMask())
+        pad.SetSize(pcbnew.VECTOR2I(MM(sx), MM(sy)))
+        fp.Add(pad)
+        pad.SetPos0(pcbnew.VECTOR2I(MM(px), MM(py)))     # relative to the footprint (KiCad 7)
+        pad.SetPosition(P(px, py))
+    for layer, half, w in ((pcbnew.F_CrtYd, 1.25, 0.05), (pcbnew.F_Fab, 1.0, 0.1)):
+        for a, b in [((-half, -half), (half, -half)), ((half, -half), (half, half)), ((half, half), (-half, half)), ((-half, half), (-half, -half))]:
+            g = pcbnew.FP_SHAPE(fp)
+            g.SetShape(pcbnew.SHAPE_T_SEGMENT)
+            g.SetStart0(pcbnew.VECTOR2I(MM(a[0]), MM(a[1])))
+            g.SetEnd0(pcbnew.VECTOR2I(MM(b[0]), MM(b[1])))
+            g.SetDrawCoord()
+            g.SetLayer(layer)
+            g.SetWidth(MM(w))
+            fp.Add(g)
+    dot = pcbnew.FP_SHAPE(fp)                      # pin-1 dot on the silkscreen, outside the top-right corner
+    dot.SetShape(pcbnew.SHAPE_T_CIRCLE)
+    dot.SetStart0(pcbnew.VECTOR2I(MM(1.35), MM(-1.35)))
+    dot.SetEnd0(pcbnew.VECTOR2I(MM(1.45), MM(-1.35)))
+    dot.SetDrawCoord()
+    dot.SetLayer(pcbnew.F_SilkS)
+    dot.SetWidth(MM(0.2))
+    dot.SetFilled(True)
+    fp.Add(dot)
+    for t in (fp.Reference(), fp.Value()):
+        t.SetPos0(pcbnew.VECTOR2I(0, MM(-2.0)))
+        t.SetDrawCoord()
+    fp.Value().SetVisible(False)
+    return fp
+
+
+BMP = (9.0, 32.0)
+u2 = bmp388("U2", *BMP)
+for p in u2.Pads():
+    p.SetNet(net({"1": "+3V3", "2": "SCL", "3": "GND", "4": "SDA", "5": "+3V3", "6": "+3V3",
+                  "7": "BMP_INT_S", "8": "GND", "9": "GND", "10": "+3V3"}[p.GetNumber()]))
+# VDD (10) and VDDIO (1) each get 100 nF; SDO (5) high = address 0x77, CSB (6) high = I2C
+place("Capacitor_SMD", "C_0603_1608Metric", "C7", "100nF", BMP[0] + 2.6, BMP[1], rot=90,
+      pads={"1": "+3V3", "2": "GND"})
+place("Capacitor_SMD", "C_0603_1608Metric", "C8", "100nF", BMP[0], BMP[1] - 2.6, rot=0,
+      pads={"1": "+3V3", "2": "GND"})
+
+# ------------------------------------------------------------------ u-blox NEO-M8N GPS (chip)
+NEO = (-12.5, 35.5)
+place("RF_GPS", "ublox_NEO", "U4", "NEO-M8N-0", *NEO, pads={
+    "3": "GPS_PPS", "7": "GND",                    # TIMEPULSE -> D2; VDD_USB to GND (USB unused)
+    "9": "VCC_RF", "10": "GND", "11": "RF_IN", "12": "GND", "13": "GND", "24": "GND",
+    "20": "GPS_TX", "21": "GPS_RX", "22": "V_BCKP", "23": "+3V3"})
+# SAFEBOOT, D_SEL, EXTINT, USB, RESET, LNA_EN, reserved and DDC (SDA/SCL) are left open
+place("Capacitor_SMD", "C_0603_1608Metric", "C5", "10uF", -3.4, 29.6, rot=0, pads={"1": "+3V3", "2": "GND"})
+place("Capacitor_SMD", "C_0603_1608Metric", "C6", "100nF", -3.4, 27.9, rot=0, pads={"1": "+3V3", "2": "GND"})
+# backup supply: 3V3 or an optional coin cell on J8, whichever is higher, through a BAT54C
+place("Package_TO_SOT_SMD", "SOT-23", "D1", "BAT54C", -2.6, 32.6, pads={"1": "+3V3", "2": "VBAT", "3": "V_BCKP"})
+place("Connector_PinHeader_2.54mm", "PinHeader_1x02_P2.54mm_Vertical", "J8", "backup cell", -2.0, 38.0, rot=90,
+      pads={"1": "VBAT", "2": "GND"})
+
+# antenna: u.FL -> 47 pF DC block -> RF_IN, with an optional bias feed for an active antenna
+# (VCC_RF -> JP6 -> 10 ohm -> 10 nF to GND -> 27 nH onto the antenna line). JP6 open = passive antenna.
+RFY = NEO[1] + 5.9                                  # RF_IN (pin 11) row
+place("Connector_Coaxial", "U.FL_Hirose_U.FL-R-SMT-1_Vertical", "J5", "U.FL", -25.8, RFY, rot=180,
+      pads={"1": "RF_ANT", "2": "GND"})
+place("Capacitor_SMD", "C_0603_1608Metric", "C9", "47pF", -21.4, RFY, rot=0, pads={"1": "RF_ANT", "2": "RF_IN"})
+
+
+def by_y(fp, low_net, high_net):
+    """Give the pad nearer the top (smaller y) low_net, the other high_net."""
+    ps = sorted(fp.Pads(), key=lambda p: p.GetPosition().y)
+    ps[0].SetNet(net(low_net))
+    ps[-1].SetNet(net(high_net))
+
+
+by_y(place("Inductor_SMD", "L_0603_1608Metric", "L1", "27nH", -23.6, RFY - 0.775, rot=90), "BIAS", "RF_ANT")
+by_y(place("Resistor_SMD", "R_0603_1608Metric", "R4", "10R", -23.6, RFY - 4.2, rot=90), "ANT_SW", "BIAS")
+by_y(place("Capacitor_SMD", "C_0603_1608Metric", "C10", "10nF", -25.8, RFY - 3.4, rot=90), "BIAS", "GND")
+by_y(place("Jumper", "SolderJumper-2_P1.3mm_Open_Pad1.0x1.5mm", "JP6", "ANT PWR", -21.4, RFY - 4.2, rot=90),
+     "VCC_RF", "ANT_SW")
+
+# ------------------------------------------------------------------ accelerometer / IMU connections
+# Adafruit LSM9DS1 (3387, classic blue, 33 x 20 mm): 1x9 + 1x5 female sockets and its four M2.5
+# holes. Pin order from Adafruit's board file. Only VIN, GND, SDA, SCL and INT1 are wired; its
+# CS and SDO pins have pull-ups on the module (I2C, 0x6B accel/gyro, 0x1E mag).
+IMU0 = (-27.5, 23.0)                                # module's bottom-left corner (top view)
+place("Connector_PinSocket_2.54mm", "PinSocket_1x09_P2.54mm_Vertical", "J6", "LSM9DS1 1x9",
+      IMU0[0] + 6.35, IMU0[1] - 2.54, rot=90,
+      pads={"5": "SDA", "6": "SCL", "7": "GND", "9": "+3V3"})
+place("Connector_PinSocket_2.54mm", "PinSocket_1x05_P2.54mm_Vertical", "J7", "LSM9DS1 1x5",
+      IMU0[0] + 11.43, IMU0[1] - 17.78, rot=90,
+      pads={"3": "IMU_INT_S"})
+for k, (hx, hy) in enumerate([(2.54, 2.54), (30.48, 2.54), (2.54, 17.78), (30.48, 17.78)]):
+    h = place("MountingHole", "MountingHole_2.7mm_M2.5", f"H{k + 1}", "M2.5", IMU0[0] + hx, IMU0[1] - hy)
+    h.Reference().SetVisible(False)
+# any Qwiic / STEMMA QT breakout: JST SH 4-pin, GND 3V3 SDA SCL, cable out of the right edge
+place("Connector_JST", "JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal", "J4", "Qwiic", 37.3, 16.5, rot=90,
+      pads={"1": "GND", "2": "+3V3", "3": "SDA", "4": "SCL", "MP": "GND"})
+# and 0.1" pads for anything else: 3V3 GND SDA SCL
 place("Connector_PinHeader_2.54mm", "PinHeader_1x04_P2.54mm_Vertical", "J3", "I2C", 14.0, 27.0, rot=90, pads={
     "1": "+3V3", "2": "GND", "3": "SDA", "4": "SCL"})
 
 # rewire the interrupt nets: sensor pins go to the _S side of their jumper
 for fp in board.GetFootprints():
     for p in fp.Pads():
-        if fp.GetReference() in ("U1", "U2", "R3") and p.GetNetname() in SENSOR_INT:
+        if fp.GetReference() in ("U1", "R3") and p.GetNetname() in SENSOR_INT:
             p.SetNet(net(SENSOR_INT[p.GetNetname()]))
 
 # ------------------------------------------------------------------ outline (UNO shield shape)
@@ -198,39 +299,83 @@ text("MLX90614", MLXC[0], MLXC[1] - 6.0, 0.8)
 # MLX pin names beside each pad (check the tab against the datasheet's pin drawing)
 for (dx, dy), nm in [((-4.3, 0), "SCL"), ((2.54, 4.1), "SDA"), ((8.9, 0), "VDD"), ((2.54, -4.1), "VSS")]:
     text(nm, MLX[0] + dx, MLX[1] + dy, 0.8)
-# GPS module footprint (lies flat on its socket) and pin names
-rect(-24.6, 23.0, 11.4, 46.9, sides="TBL")      # right side is the socket
-text("< SMA end   NEO-7M GPS, face up", -6.6, 24.4, 0.8)
-for i, nm in enumerate(["VCC", "GND", "TXD", "RXD", "PPS"]):
-    text(nm, 6.9, 41.08 - 2.54 * i, 0.8)
-# BMP388 module footprint
-rect(-27.81, 4.46, -2.41, 22.24)
-text("BMP388 (Adafruit 3966), face up", -15.1, 16.0, 0.8)
-for i, nm in enumerate(["VIN", "3Vo", "GND", "SCK", "SDO", "SDI", "CS", "INT"]):
-    text(nm, -6.22 - 2.54 * i, 10.2, 0.8, rot=90)
-# M2.5 standoff holes under the BMP388's own mounting holes
-for i, x in enumerate((-4.95, -25.27)):
-    h = place("MountingHole", "MountingHole_2.7mm_M2.5", f"H{i + 1}", "M2.5", x, 19.7)
-    h.Reference().SetVisible(False)
-text("LIS3DH", ACC[0], ACC[1] + 3.4, 0.8)
+# LSM9DS1 module (lies face up on its sockets) and its pin names
+rect(IMU0[0], IMU0[1] - 20.32, IMU0[0] + 33.02, IMU0[1])
+text("LSM9DS1 (Adafruit 3387), face up", IMU0[0] + 16.5, IMU0[1] - 9.6, 0.8)
+for k, nm in enumerate(["SDOM", "SDOAG", "CSM", "CSAG", "SDA", "SCL", "GND", "3V3", "VIN"]):
+    text(nm, IMU0[0] + 6.35 + 2.54 * k, IMU0[1] - 6.0, 0.8, rot=90)
+for k, nm in enumerate(["DEN", "INT2", "INT1", "DRDY", "INTM"]):
+    text(nm, IMU0[0] + 11.43 + 2.54 * k, IMU0[1] - 13.6, 0.8, rot=90)
+text("Qwiic", 37.3, 10.8, 0.8)
+# GPS
+text("NEO-M8N GPS", NEO[0], NEO[1] - 9.6, 0.8)
+text("ANT", -25.8, RFY + 3.0, 0.8)
+text("ANT PWR", -22.6, RFY - 7.0, 0.8)
+text("CELL + -", -0.7, 40.4, 0.8)
+text("BMP388", BMP[0], BMP[1] + 2.4, 0.8)
 for i, nm in enumerate(["3V3", "GND", "SDA", "SCL"]):
     text(nm, 14.0 + 2.54 * i, 30.0, 0.8, rot=90)
 text("I2C", 17.8, 25.0, 0.8)
-text("pull-ups", 25.5, 25.0, 0.8)
-for x, a, b in [(32.2, "TSL", "D3"), (28.4, "ACC", "D4"), (24.6, "BMP", "D5")]:
+text("pull-ups", 25.5, 23.9, 0.8)
+for x, a, b in [(32.2, "TSL", "D3"), (28.4, "IMU", "D4"), (24.6, "BMP", "D5")]:
     text(a, x, 42.1, 0.8)
     text(b, x, 43.2, 0.8)
 text("INT", 21.2, 45.2, 0.8)
-text("SQM daughter board v1", -9.0, 41.0, 1.0, bold=True)
-text("for Arduino UNO Q", -9.0, 42.6, 0.8)
-text("SQM daughter board v1", -10.0, 28.0, 1.4, layer=pcbnew.B_SilkS, bold=True)
+text("SQM daughter board v2", 6.0, 45.4, 0.8, bold=True)
+text("SQM daughter board v2", -10.0, 28.0, 1.4, layer=pcbnew.B_SilkS, bold=True)
 text("github.com/bluecough/sqm-meter", -10.0, 30.5, 0.8, layer=pcbnew.B_SilkS)
-text("TSL2591 NEO-7M BMP388 MLX90614 LIS3DH", -10.0, 32.3, 0.8, layer=pcbnew.B_SilkS)
+text("TSL2591 NEO-M8N BMP388 MLX90614", -10.0, 32.3, 0.8, layer=pcbnew.B_SilkS)
 
 # references: keep them on the small parts, hide where a label already says what it is
 for fp in board.GetFootprints():
-    if fp.GetReference() in ("U1", "U2", "U3", "J1", "J2", "J3", "JP3", "JP4", "JP5", "R1", "R2", "C2"):
+    if fp.GetReference() in ("U1", "U2", "U3", "U4", "J3", "J4", "J5", "J6", "J7", "J8", "JP3", "JP4", "JP5", "JP6", "R1", "R2", "C9", "C10", "L1", "R4",
+                              "C5", "C6", "C7", "C8", "D1"):
         fp.Reference().SetVisible(False)
+
+# ------------------------------------------------------------------ antenna line (fixed, before autorouting)
+# u.FL -> (27 nH bias tap) -> 47 pF -> NEO-M8N RF_IN, straight and 0.8 mm wide. It's a few mm long,
+# well under a tenth of a wavelength at 1.575 GHz, so its exact impedance barely matters.
+def pad(ref, num):
+    return [p for p in board.FindFootprintByReference(ref).Pads() if p.GetNumber() == num][0]
+
+
+for netname, (ra, na), (rb, nb) in [("RF_ANT", ("J5", "1"), ("C9", "1")), ("RF_IN", ("C9", "2"), ("U4", "11"))]:
+    t = pcbnew.PCB_TRACK(board)
+    t.SetStart(pad(ra, na).GetPosition()); t.SetEnd(pad(rb, nb).GetPosition())
+    t.SetWidth(MM(0.8)); t.SetLayer(pcbnew.F_Cu); t.SetNet(net(netname)); t.SetLocked(True)
+    board.Add(t)
+c9 = pad("C9", "1").GetPosition()
+for dy in (-1.5, 1.6):                              # ground stitching either side of the line
+    v = pcbnew.PCB_VIA(board)
+    v.SetPosition(pcbnew.VECTOR2I(c9.x - MM(0.4), c9.y + MM(dy)))
+    v.SetWidth(MM(0.6)); v.SetDrill(MM(0.3)); v.SetLayerPair(pcbnew.F_Cu, pcbnew.B_Cu)
+    v.SetNet(net("GND")); v.SetLocked(True)
+    board.Add(v)
+
+
+
+def keepout(x0, y0, x1, y1, layers, vias=True):
+    """No tracks (and optionally no vias) here; ground pour still allowed."""
+    for layer in layers:
+        z = pcbnew.ZONE(board)
+        z.SetIsRuleArea(True)
+        z.SetLayer(layer)
+        z.SetDoNotAllowTracks(True)
+        z.SetDoNotAllowVias(vias)
+        z.SetDoNotAllowPads(False)
+        z.SetDoNotAllowFootprints(False)
+        z.SetDoNotAllowCopperPour(False)
+        o = z.Outline()
+        o.NewOutline()
+        for px, py in [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]:
+            o.Append(MM(px + OFF[0]), MM(py + OFF[1]))
+        board.Add(z)
+
+
+# u-blox: keep signals out from under the module (ground there instead), and keep the bottom
+# layer under the antenna line solid ground.
+keepout(NEO[0] - 4.9, NEO[1] - 8.0, NEO[0] + 4.9, NEO[1] + 8.0, [pcbnew.F_Cu])
+keepout(-27.6, RFY - 2.2, NEO[0] - 4.9, RFY + 2.6, [pcbnew.B_Cu], vias=False)
 
 out = sys.argv[1] if len(sys.argv) > 1 else "sqm-shield.kicad_pcb"
 board.Save(out)

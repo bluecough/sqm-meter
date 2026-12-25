@@ -181,11 +181,13 @@ lip thickness or lip height, then run `python cad/mount.py`.
 
 ## Daughter board
 
-`pcb/` has a plug-on board for the UNO Q that carries every sensor, so the meter needs no jumper
-wires: the TSL2591 chip itself (the same TSL25911FN as on the breakout) under the light tube,
-sockets for the NEO-7M GPS and the Adafruit BMP388, an MLX90614 IR sensor for cloud detection and a
-LIS3DH accelerometer for tilt. The Modulino Thermo stays on Qwiic. See
-[pcb/README.md](pcb/README.md) for what's on it and how to order it from JLCPCB, assembled.
+`pcb/` has a plug-on board for the UNO Q that carries the sensors, so the meter needs no jumper
+wires. JLCPCB solders the chips: the TSL2591 (the same TSL25911FN as on the breakout) under the
+light tube, a u-blox NEO-M8N GPS with a u.FL antenna socket, and a Bosch BMP388. You add an
+MLX90614 IR sensor for cloud detection, and optionally an accelerometer: the board has sockets
+for an Adafruit LSM9DS1, a Qwiic / STEMMA QT socket and 0.1" I2C pads. The Modulino Thermo stays
+on Qwiic. See [pcb/README.md](pcb/README.md) for what's on it and how to order it from JLCPCB,
+assembled.
 
 The case and the sketch don't support the board yet; until they do, wire the sensors as below.
 

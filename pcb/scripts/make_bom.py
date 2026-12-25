@@ -3,9 +3,17 @@
 import csv
 import sys
 
-LCSC = {   # value/footprint -> (description, LCSC part)
+LCSC = {   # value -> (description, LCSC part)
     "TSL25911FN": ("ams TSL25911FN light sensor, ODFN-6", "C176812"),
-    "LIS3DHTR": ("ST LIS3DHTR accelerometer, LGA-16 3x3", "C15134"),
+    "BMP388": ("Bosch BMP388 pressure sensor, LGA-10 2x2", "C779278"),
+    "NEO-M8N-0": ("u-blox NEO-M8N GNSS module", "C6330769"),
+    "U.FL": ("Hirose U.FL-R-SMT-1(10) antenna connector", "C88373"),
+    "Qwiic": ("JST SM04B-SRSS-TB side-entry 4-pin (Qwiic / STEMMA QT)", "C160404"),
+    "BAT54C": ("BAT54C dual Schottky, common cathode, SOT-23", "C37704"),
+    "27nH": ("27nH 0603 wirewound RF inductor (antenna bias feed)", "C98072"),
+    "47pF": ("47pF 50V C0G 0603 (antenna DC block)", "C1671"),
+    "10nF": ("10nF 50V X7R 0603", "C57112"),
+    "10R": ("10 ohm 1% 0603", "C22859"),
     "100nF": ("100nF 50V X7R 0603", "C14663"),
     "10uF": ("10uF 10V X5R 0603", "C19702"),
     "1uF": ("1uF 50V X5R 0603 (TSL2591 decoupling, per datasheet)", "C15849"),

@@ -1,32 +1,73 @@
 # SQM daughter board
 
-A shield for the Arduino UNO Q that carries every sensor, so the meter goes together with no
+A shield for the Arduino UNO Q that carries the meter's sensors, so it goes together with no
 jumper wires: the board plugs straight into the UNO Q's headers.
 
 ![Top](images/board-top.png)
 
 | Part | How it's fitted | Connection |
 |---|---|---|
-| **TSL2591 light sensor** | the ams **TSL25911FN** chip itself, soldered by JLCPCB, centred under the light tube | I2C 0x29, INT to D3 (jumper) |
-| **NEO-7M GPS** | your module, plugged face up into a 5-pin socket (J1) | VCC, GND, TXD to D0, RXD to D1, PPS to D2 |
-| **BMP388** (Adafruit 3966) | your module, plugged face up into an 8-pin socket (J2), with two M2.5 standoff holes under its mounting holes | I2C 0x77, INT to D5 (jumper) |
-| **MLX90614ESF-BAA** IR cloud sensor | TO-39, soldered through the board (U3), needs its own opening in the lid | I2C (SMBus) 0x5A |
-| **LIS3DH accelerometer** | chip, soldered by JLCPCB, for tilt (is the meter pointing straight up?) | I2C 0x18, INT1 to D4 (jumper) |
-| Spare I2C | 4 pads (J3): 3V3, GND, SDA, SCL | for anything you add later |
+| **TSL2591 light sensor** | the ams **TSL25911FN** chip itself, centred under the light tube | I2C 0x29, INT to D3 (jumper) |
+| **NEO-M8N GPS** | the u-blox module itself, soldered flat, with a **u.FL** antenna socket | TXD to D0, RXD to D1, TIMEPULSE (PPS) to D2 |
+| **BMP388 pressure sensor** | the Bosch chip itself (same chip as Adafruit's 3966) | I2C 0x77, INT to D5 (jumper) |
+| **MLX90614ESF-BAA** IR cloud sensor | TO-39, soldered through the board, needs its own opening in the lid | I2C (SMBus) 0x5A |
+| **Accelerometer / IMU (optional)** | sockets and holes for the Adafruit **LSM9DS1** (3387), a **Qwiic / STEMMA QT** socket, and 0.1" I2C pads | I2C; LSM9DS1 INT1 to D4 (jumper) |
 
-The Modulino Thermo stays on the UNO Q's Qwiic connector as now.
+The Modulino Thermo stays on the UNO Q's own Qwiic connector, as now.
+
+JLCPCB solders the TSL2591, NEO-M8N, BMP388, the u.FL and Qwiic sockets, and all the small
+parts. You solder the UNO Q headers, the MLX90614 and, if you want them, the LSM9DS1 sockets and
+a backup-cell lead.
 
 Everything runs from the UNO Q's 3.3 V pin and shares the header I2C bus (the SDA / SCL pins
-next to AREF). The board has 4.7 kΩ pull-ups on SDA and SCL (R1, R2). A4 and A5 are left
-unconnected: on the UNO Q they are a separate I2C bus, not the same pins as SDA / SCL as on an
-UNO R3.
+next to AREF), with 4.7 kΩ pull-ups on the board (R1, R2). A4 and A5 are left unconnected: on
+the UNO Q they are a separate I2C bus, not the same pins as SDA / SCL as on an UNO R3.
 
-## Why the chip, not the module
+I2C addresses on the bus: TSL2591 0x29, BMP388 0x77, MLX90614 0x5A, LSM9DS1 0x6B and 0x1E (and
+the Modulino Thermo, on its own Qwiic bus, 0x44). No clashes.
 
-The TSL25911FN on the board is the same sensor chip as on your breakout, so it has the same
-response. The meter's calibration also depends on the optics in front of the chip (the window
-and the tube), and those change with the new case, so do one calibration session against your
-reference meter after the swap.
+## GPS antenna
+
+The NEO-M8N's antenna input goes to a **u.FL** socket (J5) at the left edge, through a 47 pF DC
+block. Run a u.FL-to-SMA bulkhead pigtail from J5 to the antenna connector in the case.
+
+- **Passive antenna:** leave **ANT PWR** (JP6) open.
+- **Active antenna** (one that takes power through the cable, like most helix and puck GPS
+  antennas sold with an LNA): bridge **ANT PWR** with solder. The module then feeds its
+  antenna supply (VCC_RF, about 3 V) up the cable through 10 Ω and a 27 nH choke, decoupled by
+  10 nF, following u-blox's active-antenna design.
+
+Don't bridge JP6 with a passive antenna: some are a DC short, which would load VCC_RF.
+
+The board keeps signal tracks out from under the GPS module and keeps solid ground under the
+antenna line, as u-blox recommends.
+
+**Backup supply:** V_BCKP is fed from 3.3 V through a BAT54C, so the module works with nothing
+else fitted (it cold-starts, about 30 s to a fix, after a power cut). For faster warm starts after
+a power cut, solder a 3 V coin cell's leads to the **CELL + -** pads (J8); the diode picks
+whichever is higher, so the cell is only used when the board is off.
+
+The NEO-M8N talks at 9600 baud NMEA by default, like the NEO-7M, so the sketch doesn't need
+changing for it.
+
+## Accelerometer / IMU (optional)
+
+- **Adafruit LSM9DS1 (3387, classic blue board, 33 x 20 mm):** solder a 1x9 and a 1x5 female
+  socket at J6 and J7 and plug it in face up, pin labels matching the silkscreen (pin order is
+  from Adafruit's own board file). Four M2.5 holes sit under its mounting holes for standoffs cut
+  to the socket height. Only VIN, GND, SDA, SCL and INT1 are wired; the module's own pull-ups set
+  I2C mode. It runs from 3.3 V on VIN. The newer black STEMMA QT LSM9DS1 (4634) has a different
+  footprint: use the Qwiic socket for that one.
+- **Any Qwiic / STEMMA QT breakout** (Adafruit LIS3DH, LIS2DH12, ADXL343, MMA8451, SparkFun
+  Qwiic boards...): plug a Qwiic cable into J4 at the right edge.
+- **Anything else on I2C:** the 4 pads at J3 (3V3, GND, SDA, SCL).
+
+## Why chips, not modules
+
+The TSL25911FN and BMP388 on the board are the same sensor chips as on the breakouts, so they
+respond the same. The meter's calibration also depends on the optics in front of the light chip
+(the window and the tube), and those change with the new case, so do one calibration session
+against your reference meter after the swap.
 
 The light sensor sits in a copper pour on both layers (copper blocks light; bare FR4 doesn't), so
 order the board with **black solder mask** too. Keep the UNO Q's LED matrix off at night.
@@ -37,27 +78,37 @@ Files are in `fab/`:
 
 | File | Use |
 |---|---|
-| `sqm-shield-gerbers.zip` | upload for the board: 2 layers, 1.6 mm, **black** solder mask, HASL or ENIG |
-| `sqm-shield-bom.csv` | BOM for **PCB Assembly**, top side (the two chips plus 7 resistors and capacitors) |
+| `sqm-shield-gerbers.zip` | upload for the board: 2 layers, 1.6 mm, **black** solder mask, ENIG (best for the small chips) |
+| `sqm-shield-bom.csv` | BOM for **PCB Assembly**, top side |
 | `sqm-shield-cpl.csv` | pick-and-place positions for the assembly |
 | `sqm-shield.step` | 3D outline of the board (for the case design) |
 
 1. Upload `sqm-shield-gerbers.zip`. Board size reads 68.6 x 53.3 mm.
 2. Turn on **PCB Assembly**, top side, then upload the BOM and CPL.
-3. Check the parts list: TSL25911FN (C176812) and LIS3DHTR (C15134) are extended parts; if
-   either shows out of stock, pick it from JLC's global sourcing or wait.
-4. In the placement preview, check each chip's pin-1 dot sits on the board's pin-1 mark. JLC's
-   rotation convention differs for some packages; rotate in the preview if one is off.
+3. Check stock. The extended parts are the TSL25911FN (C176812), NEO-M8N-0 (C6330769), BMP388
+   (C779278), u.FL (C88373), Qwiic socket (C160404), BAT54C (C37704) and 27 nH inductor (C98072).
+4. In the placement preview, check each chip's pin-1 dot sits on the board's pin-1 mark (U1
+   TSL2591, U2 BMP388, U4 NEO-M8N, D1 BAT54C), and that the Qwiic socket's opening faces the
+   board's right edge. JLC's rotation convention differs for some packages; rotate in the preview
+   if one is off.
 
-SMT parts placed by JLC:
+Parts placed by JLC:
 
 | Ref | Part | LCSC |
 |---|---|---|
 | U1 | TSL25911FN light sensor | C176812 |
-| U2 | LIS3DHTR accelerometer | C15134 |
+| U2 | BMP388 pressure sensor | C779278 |
+| U4 | NEO-M8N-0 GPS module | C6330769 |
+| J5 | U.FL-R-SMT-1(10) antenna socket | C88373 |
+| J4 | JST SM04B-SRSS-TB (Qwiic) | C160404 |
+| D1 | BAT54C | C37704 |
+| L1 | 27 nH 0603 | C98072 |
+| C9 | 47 pF 0603 C0G | C1671 |
+| C10 | 10 nF 0603 | C57112 |
+| R4 | 10 Ω 0603 | C22859 |
 | C1 | 1 µF 0603 (TSL2591 decoupling, as its datasheet asks) | C15849 |
-| C2, C4 | 100 nF 0603 | C14663 |
-| C3 | 10 µF 0603 | C19702 |
+| C4, C6, C7, C8 | 100 nF 0603 | C14663 |
+| C3, C5 | 10 µF 0603 | C19702 |
 | R1, R2 | 4.7 kΩ 0603 (I2C pull-ups) | C23162 |
 | R3 | 10 kΩ 0603 (TSL2591 INT pull-up) | C25804 |
 
@@ -66,18 +117,15 @@ You solder (through-hole):
 | Ref | Part |
 |---|---|
 | A1 | male headers to plug into the UNO Q: 1x10, 1x8, 1x8, 1x6, 2.54 mm, pins pointing down |
-| J1 | 1x5 female socket, 2.54 mm (GPS) |
-| J2 | 1x8 female socket, 2.54 mm (BMP388) |
 | U3 | MLX90614ESF-BAA (3 V version) |
+| J6, J7 | optional: 1x9 and 1x5 female sockets, 2.54 mm, for the LSM9DS1 |
 | J3 | optional 1x4 header |
+| J8 | optional coin-cell leads (+ on the square pad) |
+
+Also needed: a u.FL-to-SMA bulkhead pigtail for the antenna.
 
 ## Assembly notes
 
-- **GPS:** the module lies face up over the left half of the board, header end in the socket and
-  SMA end towards the USB-C edge. Before plugging it in, check the module's VCC pin lines up with
-  the **VCC** label by J1 (the lowest pin). Put a foam pad or printed foot under the far end.
-- **BMP388:** solder its header pins pointing down, plug it in face up (VIN on the right, as
-  labelled), and fit two M2.5 standoffs, cut to the socket height, under its mounting holes.
 - **MLX90614:** the pads are labelled SCL, SDA, VDD, VSS. Match them to the pin drawing in the
   Melexis datasheet (it shows the bottom view and where the tab is) before soldering, and keep
   the leads long enough for the sensor's window to reach its opening in the lid.
@@ -91,12 +139,13 @@ The board is generated by scripts in `scripts/` (KiCad 7 Python and Freerouting 
 
 ```bash
 cd pcb/scripts
-python3 build_board.py unrouted.kicad_pcb           # parts, nets, outline, silkscreen
-python3 export_dsn.py unrouted.kicad_pcb board.dsn   # ground left to the pours
+python3 build_board.py unrouted.kicad_pcb           # parts, nets, outline, antenna line, keep-outs
+python3 export_dsn.py unrouted.kicad_pcb board.dsn   # most ground is left to the pours
 java -jar freerouting-2.1.0.jar -de board.dsn -do board.ses -mp 200
 python3 finish_board.py unrouted.kicad_pcb board.ses ../sqm-shield.kicad_pcb drc.txt
 cd .. && sh scripts/export_fab.sh                   # gerbers, drill, BOM, CPL into fab/
 ```
 
-Or open `sqm-shield.kicad_pcb` in KiCad 7 or later and edit it directly. DRC is clean apart from
-cosmetic silkscreen notes.
+`scripts/routed.ses` is the routing used for the files in `fab/`; pass it instead of
+`board.ses` to rebuild exactly this board. Or open `sqm-shield.kicad_pcb` in KiCad 7 or later and
+edit it directly. DRC shows no clearance errors or unconnected pads.
