@@ -401,7 +401,7 @@ zone where sky readings count, and a trail of where it has pointed over the last
 Below the view it gives the hour angle, the declination, and which side of the pier the telescope is on.
 Drag to turn the view (double-click or **Reset** to go back); **Side** and **Above** jump to
 those views; **Alt-az** swaps in a fork mount on a tripod.
-The equatorial model is drawn in the manner of an EQ6-class mount on its steel tripod (generic,
+The equatorial model is drawn in the manner of an EQ6-class mount on a pier (generic,
 not any one maker's): the azimuth base and latitude yoke, the RA housing along the polar axis
 with its motor box and polar-scope cap, the declination housing across the top, a dovetail
 saddle and bar, tube rings, and the counterweight on its shaft.
@@ -410,7 +410,8 @@ saddle and bar, tube rings, and the counterweight on its shaft.
 refractor, 8″ or 11″ SCT, 8″ Newtonian, 8″ RC) and a mount class (EQ5, EQ6, or large like an
 EQ8 or CEM120), or type the tube length and diameter, the rings (saddle to tube), the distance
 from the RA axis to the saddle, the mount head's width, the counterweight shaft, and the stand
-(steel tripod or pier) with its height to the mount head, in millimetres. The telescope sits as far out from the RA axis as on the
+(a steel **pier**, the default, or a steel tripod) with its height to the mount head, in
+millimetres. The telescope sits as far out from the RA axis as on the
 real mount, and the whole model is scaled to fit the sky dome. The model and the mount type are
 saved on the board, so every device shows the same. The model assumes the counterweight hangs below the axis, as it does after a GoTo; after
 tracking past the meridian, before the mount flips, press **Flip side**. Without an azimuth
