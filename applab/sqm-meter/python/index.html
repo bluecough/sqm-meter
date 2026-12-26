@@ -115,6 +115,14 @@
   .legend i.band.sk-day, .legend i.band.sk-civil, .legend i.band.sk-nautical, .legend i.band.sk-astronomical { outline: 1px solid var(--line); outline-offset: -1px; } .legend i.mo { background: var(--chart2); opacity: .16; }
   .lt form { margin-top: 10px; } .lt label { color: var(--dim); font-size: 13px; display: flex; gap: 6px; align-items: center; }
   .lt details { margin-top: 8px; font-size: 13px; color: var(--dim); } .lt summary { cursor: pointer; }
+  .sub { color: var(--dim); font-size: 13px; margin: 4px 0 0; }
+  .spark { display: block; width: 100%; height: 60px; margin-top: 10px; }
+  .addon details { margin-top: 10px; font-size: 13px; } .addon summary { cursor: pointer; color: var(--dim); }
+  .addon details .row { margin-top: 8px; } .addon .hint { color: var(--dim); font-size: 12px; margin: 8px 0 0; }
+  .addon h3 { font-size: 12px; font-weight: 600; color: var(--dim); margin: 12px 0 4px; letter-spacing: .04em; }
+  .evlist { list-style: none; padding: 0; margin: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .evlist li { padding: 3px 0; border-top: 1px solid var(--line); } .evlist li:first-child { border-top: 0; }
+  .evlist time { color: var(--dim); margin-right: 6px; }
   .lt .hint, .tn .hint { color: var(--dim); font-size: 12px; margin: 10px 0 0; }
   .tnnext { font-size: 22px; font-weight: 650; line-height: 1.2; margin: 4px 0 12px; font-variant-numeric: tabular-nums; }
   .tnbar { position: relative; height: 26px; border-radius: 6px; overflow: hidden; background: var(--line); }
@@ -139,6 +147,7 @@
   #tTable tr.on td { color: var(--accent); }
   @media (max-width: 640px) { .trends .wide { display: none; } }
   #msg, #lmsg { min-height: 1.4em; font-size: 13px; }
+  #histMsg { color: var(--bad); font-size: 12px; margin: 0 0 6px; }
   #msg.err, #lmsg.err { color: var(--bad); } #msg.ok, #lmsg.ok { color: var(--good); }
   .logs .row label { color: var(--dim); font-size: 13px; display: flex; gap: 8px; align-items: center; }
   .logs p { margin: 0 0 10px; color: var(--dim); font-size: 13px; }
@@ -197,6 +206,9 @@
   </span>
   <span id="svc" class="tag" title="Point ASCOM / NMEA clients here">–</span>
   <a href="/csv" title="Tonight's log">CSV log</a>
+  <div class="seg mode" role="group" aria-label="Where the meter is">
+    <button data-mode="station" aria-pressed="true" title="Fixed in place, looking straight up">Station</button><button data-mode="telescope" aria-pressed="false" title="Riding on a telescope: shows the Telescope motion card">Telescope</button>
+  </div>
   <div class="seg units" role="group" aria-label="Temperature units">
     <button data-u="F" aria-pressed="true">°F</button><button data-u="C" aria-pressed="false">°C</button>
   </div>
@@ -232,6 +244,7 @@
         <dt>Uncalibrated</dt><dd id="uncal">–</dd>
         <dt>Counts / samples</dt><dd id="cs">–</dd>
         <dt>Reading age</dt><dd id="sqmAge">–</dd>
+        <dt class="pt" hidden title="From the accelerometer: readings count as zenith readings when the meter points within 15° of straight up and isn't moving">Pointing</dt><dd class="pt" id="sqmPoint" hidden>–</dd>
       </dl>
     </div>
     <div class="card">
@@ -244,6 +257,7 @@
         <dt>Gain</dt><dd id="gain">–</dd>
         <dt>Integration</dt><dd id="itime">–</dd>
         <dt>Frame age</dt><dd id="tslAge">–</dd>
+        <dt>Sensors found</dt><dd id="hwList">–</dd>
       </dl>
     </div>
     <div class="card">
@@ -281,6 +295,67 @@
       <p class="cardnote">HDOP (horizontal dilution of precision) is how well the satellites are spread across
         the sky for fixing your position. Lower is better: under 1 excellent, 1–2 good, 2–5 fair, over 5 poor.
         Roughly, position error is HDOP × 2–3 m.</p>
+    </div>
+    <div class="card addon" id="cloudCard" hidden>
+      <h2>Cloud sensor <span id="cloudTag" class="tag">–</span></h2>
+      <div class="big"><span id="skyT">–</span><span class="unit tu">°F</span></div>
+      <p class="sub" id="cloudSub">corrected sky temperature (MLX90614)</p>
+      <canvas id="cloudSpark" class="spark" aria-label="Corrected sky temperature, last 6 hours"></canvas>
+      <dl class="kv">
+        <dt title="What the IR thermometer reads, before the air-temperature correction">Sky, as measured</dt><dd id="irSky">–</dd>
+        <dt title="Measured sky minus the air temperature: the bigger the gap, the clearer the sky">Sky minus air</dt><dd id="skyAir">–</dd>
+        <dt title="The sensor's own body temperature">Sensor</dt><dd id="irAmb">–</dd>
+        <dt title="A rough figure from the corrected sky temperature, also given to ASCOM as CloudCover">Cloud cover (est.)</dt><dd id="cloudCov">–</dd>
+        <dt title="Spread of the corrected sky over the last 15 minutes: a large spread means cloud passing">Steadiness</dt><dd id="cloudVar">–</dd>
+        <dt>Since</dt><dd id="cloudSince">–</dd>
+        <dt>Reading age</dt><dd id="cloudAge">–</dd>
+      </dl>
+      <details><summary>Clear and overcast limits</summary>
+        <form id="fCloud" class="row">
+          <label>Clear below <input name="clear" type="number" step="0.5" style="width:5.5em"> <span class="tu">°F</span></label>
+          <label>overcast above <input name="cloudy" type="number" step="0.5" style="width:5.5em"> <span class="tu">°F</span></label>
+          <button class="primary">Save</button><button type="button" id="cloudDef">Defaults</button>
+        </form>
+        <p class="hint">Limits are on the corrected sky temperature: the measured sky minus a third of the air temperature
+          (the AAG CloudWatcher's model and its defaults, clear below −5 °C, overcast above 0 °C). Watch a few clear
+          and cloudy nights and move them to suit your sky. The sensor needs an open view: glass and acrylic block
+          its infrared, and dew on its lens reads as cloud.</p>
+        <div id="cloudMsg"></div>
+      </details>
+    </div>
+    <div class="card addon" id="scopeCard" hidden>
+      <h2>Telescope motion <span id="scopeTag" class="tag">–</span></h2>
+      <div class="big"><span id="scAlt">–</span><span class="unit">° altitude</span></div>
+      <p class="sub" id="scSub">–</p>
+      <dl class="kv">
+        <dt>Azimuth</dt><dd id="scAz">–</dd>
+        <dt title="From the altitude, the aligned azimuth, the location and the time: a rough guide">RA / Dec</dt><dd id="scRaDec">–</dd>
+        <dt title="Spread of the acceleration over each second; the still level is three times the sensor's own noise">Vibration</dt><dd id="scVib">–</dd>
+        <dt title="From the gyro (LSM9DS1) or, without one, from the change in tilt">Turn rate</dt><dd id="scRate">–</dd>
+        <dt title="Slow altitude change while still, from a straight-line fit over up to 15 minutes. Sidereal tracking moves the altitude by up to 15″ a second">Altitude drift</dt><dd id="scDrift">–</dd>
+        <dt title="How long the vibration took to die away after slews and knocks">Settle time</dt><dd id="scSettle">–</dd>
+        <dt>Bumps, last hour</dt><dd id="scBumps">–</dd>
+        <dt>Sensor</dt><dd id="scSensor">–</dd>
+      </dl>
+      <h3>Recent slews and bumps</h3>
+      <ul class="evlist" id="scEvents"><li style="color:var(--dim)">none yet</li></ul>
+      <details><summary>Pointing axis and compass</summary>
+        <div class="row"><button type="button" id="scZenith">Set zenith: the telescope points straight up now</button>
+          <button type="button" id="scZenReset">Use the board's own axis</button></div>
+        <form id="fAlign" class="row">
+          <label>Telescope azimuth now <input name="az" type="number" step="0.1" min="0" max="360" style="width:6em" required> °</label>
+          <button class="primary">Align</button><button type="button" id="scAlignClear">Clear</button>
+        </form>
+        <div class="row"><button type="button" id="scCompassReset" class="danger">Forget the compass</button></div>
+        <p class="hint">On the daughter board the LSM9DS1 lies flat, so the meter's view is the pointing axis. If the
+          meter rides on the telescope at an angle, or the accelerometer is a Qwiic board, point the telescope
+          straight up and press <i>Set zenith</i>. The compass learns itself while the telescope moves between
+          targets; then point at a known object (or read your mount's azimuth) and <i>Align</i> to turn magnetic
+          azimuth into true azimuth. Steel in the mount bends the field, so treat azimuth as a few degrees rough.
+          Sky readings taken while the meter is aimed lower than 75° or moving are marked in the log and left out
+          of the night statistics.</p>
+        <div id="scMsg"></div>
+      </details>
     </div>
     <div class="card lt">
       <h2>Backup location and time <span id="locTag" class="tag">–</span></h2>
@@ -342,6 +417,7 @@
           <option value="d31">1 month</option><option value="d92">3 months</option><option value="d183">6 months</option>
           <option value="d274">9 months</option><option value="d365">12 months</option><option value="d730">24 months</option></select>
       </span></h2>
+    <div class="hint" id="histMsg" hidden></div>
     <div class="plot hist"><canvas id="chart"></canvas><div class="tip"></div></div>
     <div class="row" style="margin-top:6px;font-size:13px;color:var(--dim)">
       <span><span style="color:var(--chart)">●</span> <span id="histL">mag/arcsec² (left)</span></span>
@@ -527,6 +603,8 @@
       <span id="alTag" class="tag">–</span></h2>
     <dl class="kv" style="max-width:640px;margin-top:0">
       <dt>Tonight's forecast</dt><dd id="alVerdict">–</dd>
+      <dt class="alx">Seeing</dt><dd class="alx" id="alSeeing">–</dd>
+      <dt class="alx">Your sky</dt><dd class="alx" id="alSky">–</dd>
       <dt>Daily check</dt><dd id="alWhen">–</dd>
       <dt>Last check</dt><dd id="alChecked">–</dd>
       <dt>Last alert sent</dt><dd id="alSent">–</dd>
@@ -534,6 +612,8 @@
     <p id="alHours" class="alhours"></p>
     <form id="fAlert" class="alform">
       <label class="chk"><input type="checkbox" name="enabled"> Send an alert when tonight is forecast clear</label>
+      <label class="chk" id="alSensorRow" hidden><input type="checkbox" name="sensor"> Also send one when the cloud sensor sees the
+        sky clear after cloud, or cloud over after clear, during astronomical darkness (after 20 min either way, at most one per half hour)</label>
       <div class="row alrule">
         <label>Cloud cover at most <input name="max_cloud" type="number" min="0" max="100" step="1" style="width:5em"> %</label>
         <label>for at least <input name="min_hours" type="number" min="0.5" max="12" step="0.5" style="width:5em"> h of astronomical darkness</label>
@@ -616,6 +696,21 @@ function setUnit(u, save) {
   }
 }
 document.querySelectorAll(".seg.units button").forEach(b => b.onclick = () => setUnit(b.dataset.u, true));
+// station / telescope mode: the board stores it, so every device shows the same cards
+let MODE = "station", modePending = false;
+function setMode(m, save) {
+  if (m !== "station" && m !== "telescope") return;
+  MODE = m;
+  document.querySelectorAll(".seg.mode button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === MODE)));
+  if (MODE === "station") $("scopeCard").hidden = true;
+  else if (lastMotion) renderScope(lastMotion, lastPointing);
+  if (save) {
+    modePending = true;
+    api("/api/settings/mode", { mode: m }).catch(e => msg(e.message)).finally(() => modePending = false);
+  }
+}
+document.querySelectorAll(".seg.mode button").forEach(b => b.onclick = () => setMode(b.dataset.mode, true));
+let lastMotion = null, lastPointing = null;
 let lastHist = null;
 
 // display mode: light / dark (default) / night (red only); remembered on this device
@@ -730,11 +825,144 @@ function tickClock() {
 }
 setInterval(tickClock, 1000);
 
+// ---------------------------------------------------------------- add-on sensors
+const SHORT = { tsl: "light", env: "temp/RH", baro: "pressure", mlx: "cloud", imu: "motion" };
+function renderHw(h) {
+  const el = $("hwList");
+  if (!h || !h.known) { el.textContent = "waiting for the sketch"; el.title = "The sketch reports what it found once a minute"; return; }
+  const p = h.parts || {}, found = Object.entries(p).filter(([, v]) => v && v !== "none");
+  el.textContent = found.map(([, v]) => v.split(" ")[0] + (v.includes(" mag ") ? "+compass" : "")).join(", ") || "none";
+  el.title = Object.entries(p).map(([k, v]) => `${SHORT[k] || k}: ${v}`).join("\n");
+}
+let cloudFilled = false, cloudSparkT = 0, cloudUnit = null;
+function renderCloud(c, e) {
+  c = c || {};
+  $("cloudCard").hidden = !c.available;
+  $("alSensorRow").hidden = !c.available;
+  if (!c.available) return;
+  const T = v => v == null ? "–" : `${toT(v).toFixed(1)} ${TU()}`;
+  const word = { clear: "clear", cloudy: "partly cloudy", overcast: "overcast" };
+  $("skyT").textContent = c.ok ? toT(c.sky_temp_c).toFixed(1) : "–";
+  $("cloudTag").textContent = !c.ok ? (c.stale ? "no recent reading" : "not detected") : (word[c.state] || "–") + (c.variable ? " · changing" : "") + (c.pending ? " …" : "");
+  $("cloudTag").className = "tag " + (!c.ok ? "warn" : c.state === "clear" ? "good" : "warn");
+  $("cloudTag").title = c.pending ? `Turning ${word[c.pending]}: a change has to last 2 minutes` : "";
+  $("cloudSub").textContent = !c.ok ? "corrected sky temperature (MLX90614)"
+    : `corrected sky temperature · correction ${c.correction_c >= 0 ? "−" : "+"}${dT(Math.abs(c.correction_c)).toFixed(1)} ${TU()} from the ${c.base_source === "air" ? "air" : "sensor's own"} temperature` +
+      (c.maybe_wet ? " · the lens may be wet" : "");
+  $("irSky").textContent = c.ok ? T(c.ir_sky_c) : "–";
+  $("skyAir").textContent = c.ok ? `${c.sky_minus_air_c > 0 ? "+" : ""}${dT(c.sky_minus_air_c).toFixed(1)} ${TU()}` : "–";
+  $("irAmb").textContent = c.ok ? T(c.ir_amb_c) : "–";
+  $("cloudCov").textContent = c.ok ? `${c.cover_pct} %` : "–";
+  $("cloudVar").textContent = !c.ok || c.spread_15min_c == null ? "–" : `±${dT(c.spread_15min_c).toFixed(1)} ${TU()} over 15 min${c.variable ? " (cloud passing)" : ""}`;
+  $("cloudSince").textContent = c.ok && c.since ? `${word[c.state]} since ${fmtClock(c.since)}` : "–";
+  $("cloudAge").textContent = age(c.age_s);
+  const f = $("fCloud").elements;
+  if ((!cloudFilled || cloudUnit !== UNIT) && !$("fCloud").contains(document.activeElement)) {
+    f.clear.value = +toT(c.limits.clear).toFixed(1); f.cloudy.value = +toT(c.limits.cloudy).toFixed(1);
+    cloudFilled = true; cloudUnit = UNIT;
+  }
+  if (Date.now() - cloudSparkT > 120000) { cloudSparkT = Date.now(); loadCloudSpark(); }
+}
+async function loadCloudSpark() {
+  try { const h = await api("/api/history?hours=6"); drawCloudSpark(h.cloud || [], h.hours); } catch (e) {}
+}
+function drawCloudSpark(pts, hours) {
+  const cv = $("cloudSpark"), w = cv.clientWidth || 300, hgt = 60, top = 16, dpr = window.devicePixelRatio || 1;
+  cv.width = w * dpr; cv.height = hgt * dpr;
+  const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, hgt);
+  if (pts.length < 2) { g.fillStyle = cssv("--dim"); g.font = "12px system-ui"; g.fillText("the last 6 hours show here", 4, 28); return; }
+  const lim = (lastCloud || {}).limits || { clear: -5, cloudy: 0 };
+  const vals = pts.map(p => p.sky_temp_c).concat([lim.clear, lim.cloudy]);
+  let lo = Math.min(...vals) - 2, hi = Math.max(...vals) + 2;
+  const now = Date.now() / 1000, t0 = now - hours * 3600;
+  const X = t => (t - t0) / (now - t0) * w, Y = v => hgt - 2 - (v - lo) / (hi - lo) * (hgt - top - 4);
+  g.fillStyle = cssv("--line");
+  g.globalAlpha = .5; g.fillRect(0, Y(lim.cloudy), w, Y(lim.clear) - Y(lim.cloudy)); g.globalAlpha = 1;
+  g.strokeStyle = cssv("--chart3"); g.lineWidth = 1.5; g.beginPath();
+  pts.forEach((p, i) => { const x = X(p.t), y = Y(p.sky_temp_c); if (i && p.t - pts[i - 1].t > 300) g.moveTo(x, y); else if (i) g.lineTo(x, y); else g.moveTo(x, y); });
+  g.stroke();
+  g.fillStyle = cssv("--dim"); g.font = "11px system-ui";
+  const d = pts.map(p => p.sky_temp_c);
+  g.fillText(`${toT(Math.min(...d)).toFixed(0)} to ${toT(Math.max(...d)).toFixed(0)} ${TU()}`, 0, 11);
+  g.textAlign = "right"; g.fillText("last 6 h · band = partly cloudy", w, 11); g.textAlign = "left";
+}
+let lastCloud = null;
+$("fCloud").onsubmit = async ev => {
+  ev.preventDefault();
+  const f = ev.target.elements, back = v => UNIT === "C" ? +v : (+v - 32) * 5 / 9;
+  try {
+    await api("/api/settings/cloud", { clear: back(f.clear.value), cloudy: back(f.cloudy.value) });
+    $("cloudMsg").textContent = "Saved."; $("cloudMsg").className = "ok"; cloudFilled = false; refresh();
+  } catch (e) { $("cloudMsg").textContent = e.message; $("cloudMsg").className = "err"; }
+};
+$("cloudDef").onclick = async () => {
+  try { await api("/api/settings/cloud", { defaults: true }); cloudFilled = false; $("cloudMsg").textContent = "Back to the defaults."; $("cloudMsg").className = "ok"; refresh(); }
+  catch (e) { $("cloudMsg").textContent = e.message; $("cloudMsg").className = "err"; }
+};
+
+const dms = d => { const s = d < 0 ? "−" : "+", a = Math.abs(d), D = Math.floor(a), M = Math.round((a - D) * 60);
+  return `${s}${D}° ${pad2(M === 60 ? 59 : M)}′`; };
+function evText(e) {
+  const t = `<time>${fmtClock(e.t)}</time>`;
+  const settle = e.settled ? `settled in ${e.settle_s.toFixed(0)} s` : e.settle_s === null && e.settled === false ? "settling…" : "didn't settle";
+  if (e.kind === "bump") return `${t}bump, ${e.peak_mg.toFixed(0)} mg · ${settle}`;
+  const az = e.az_from != null && e.az_to != null ? `, az ${e.az_from.toFixed(0)}→${e.az_to.toFixed(0)}°` : "";
+  return `${t}slew ${e.angle_deg.toFixed(0)}° in ${e.duration_s.toFixed(0)} s (alt ${e.alt_from.toFixed(0)}→${e.alt_to.toFixed(0)}°${az}) · ${settle}`;
+}
+function renderScope(m, pt) {
+  m = m || {};
+  lastMotion = m; lastPointing = pt;
+  $("scopeCard").hidden = !m.available || MODE === "station";
+  const sp = $("sqmPoint"), showPt = !!pt;
+  for (const el of document.querySelectorAll(".pt")) el.hidden = !showPt;
+  if (pt) sp.textContent = pt.moving ? "moving: not a zenith reading" : pt.zenith ? `zenith (${pt.alt_deg.toFixed(0)}° up)` : `aimed ${pt.alt_deg.toFixed(0)}° up: not a zenith reading`;
+  if (!m.available) return;
+  const st = { still: "still", slewing: "slewing", settling: "settling", vibrating: "vibrating" };
+  $("scopeTag").textContent = m.stale ? "no recent reading" : (st[m.state] || "–") + (m.tracking ? " · tracking" : "");
+  $("scopeTag").className = "tag " + (m.stale ? "warn" : m.state === "still" ? "good" : "warn");
+  $("scAlt").textContent = m.stale ? "–" : m.alt_deg.toFixed(1);
+  $("scSub").textContent = m.stale ? "–" : m.aimed_at_zenith ? `pointing near the zenith (${m.zenith_distance_deg.toFixed(1)}° off)`
+    : `${m.zenith_distance_deg.toFixed(1)}° from the zenith` + (m.state === "settling" && m.settling ? ` · settling for ${m.settling.for_s.toFixed(0)} s after a ${m.settling.cause}` : "");
+  const cs = m.compass_state;
+  $("scAz").textContent = !m.compass ? "needs the LSM9DS1's compass"
+    : m.az_deg != null ? `${m.az_deg.toFixed(1)}° (aligned)`
+    : m.az_magnetic_deg != null ? `${m.az_magnetic_deg.toFixed(1)}° magnetic` + (cs === "magnetic" ? " · not aligned" : "")
+    : cs === "learning" ? `compass learning: ${m.compass_samples} orientation${m.compass_samples === 1 ? "" : "s"} so far`
+    : m.alt_deg >= 85 ? "none near the zenith" : "–";
+  $("scAz").title = m.compass_fit ? `Compass fit: ${m.compass_fit.samples} orientations over ${m.compass_fit.spread_deg}°, dip ${m.compass_fit.dip}° ± ${m.compass_fit.dip_sd}°` +
+    (m.field_ut != null ? `, field ${m.field_ut} µT (Earth's is 25–65)` : "") + (m.compass_fit.hard_iron ? ", hard-iron corrected" : "") : "";
+  $("scRaDec").textContent = m.radec ? `${hms(m.radec.ra_h)} · ${dms(m.radec.dec_deg)}`
+    : m.compass && m.alt_deg >= 85 ? "none near the zenith" : m.compass ? "after azimuth is aligned" : "–";
+  $("scVib").textContent = m.stale ? "–" : `${m.vibration_mg.toFixed(1)} mg` + (m.vibration_hz ? ` at about ${m.vibration_hz} Hz` : "") +
+    ` · still below ${m.still_level_mg.toFixed(1)}`;
+  $("scRate").textContent = m.turn_rate_dps != null ? `${m.turn_rate_dps.toFixed(2)} °/s` : `${m.tilt_rate_dps.toFixed(2)} °/s (tilt)`;
+  $("scDrift").textContent = m.alt_drift_arcsec_s == null ? (m.state === "still" ? "after a minute still" : "–")
+    : `${m.alt_drift_arcsec_s > 0 ? "+" : ""}${m.alt_drift_arcsec_s.toFixed(1)}″/s` + (m.tracking ? " (tracking)" : Math.abs(m.alt_drift_arcsec_s) < 0.7 ? " (steady)" : "");
+  const last = (m.events || []).find(e => e.settled);
+  $("scSettle").textContent = last ? `last ${last.settle_s.toFixed(0)} s` + (m.settle_median_s != null ? ` · median ${m.settle_median_s.toFixed(0)} s` : "") : "–";
+  $("scBumps").textContent = m.bumps_1h ?? "–";
+  $("scSensor").textContent = `${m.sensor}${m.gyro ? " · gyro" : ""}${m.compass ? " · compass" : ""}${m.axis_set ? " · zenith set" : ""}`;
+  const ev = m.events || [];
+  $("scEvents").innerHTML = ev.length ? ev.slice(0, 6).map(e => `<li>${evText(e)}</li>`).join("") : '<li style="color:var(--dim)">none yet</li>';
+}
+async function scAct(path, body, done) {
+  try { const r = await api(path, body || {}); $("scMsg").textContent = done; $("scMsg").className = "ok"; refresh(); return r; }
+  catch (e) { $("scMsg").textContent = e.message; $("scMsg").className = "err"; }
+}
+$("scZenith").onclick = () => scAct("/api/motion/zenith", {}, "Zenith set: altitude is now measured along the telescope's axis. Align the azimuth again if you had.");
+$("scZenReset").onclick = () => scAct("/api/motion/zenith/reset", {}, "Using the board's own axis again.");
+$("fAlign").onsubmit = ev => { ev.preventDefault(); scAct("/api/motion/align", { az: +ev.target.elements.az.value }, "Azimuth aligned."); };
+$("scAlignClear").onclick = () => scAct("/api/motion/align", { clear: true }, "Alignment cleared: azimuth is magnetic.");
+$("scCompassReset").onclick = () => arm($("scCompassReset"), "Forget the compass", "Click again to forget it",
+  () => scAct("/api/motion/compass/reset", {}, "Compass forgotten: it learns again as the telescope moves."));
+
 async function refresh() {
   try {
     const d = await api("/api/current");
     if (d.temp_unit && d.temp_unit !== UNIT && !unitPending) { setUnit(d.temp_unit, false); return; }
+    if (d.mode && d.mode !== MODE && !modePending) setMode(d.mode, false);
     const s = d.sqm, t = d.tsl2591, e = d.environment;
+    lastCloud = d.cloud;
     const live = t.available && !t.stale;
     $("dot").className = "dot " + (live ? "ok" : "stale");
     $("updated").textContent = live ? "live" : "waiting for sensor data";
@@ -820,6 +1048,7 @@ async function refresh() {
     $("gpsTag").textContent = !g.available ? "no data" : g.fix ? `${g.fix_type} fix` : "searching";
     $("gpsTag").className = "tag " + (g.fix ? "good" : "warn");
     renderLT(d.time, d.location);
+    renderHw(d.hardware); renderCloud(d.cloud, d.environment); renderScope(d.motion, s.pointing);
     if (d.services) $("svc").textContent = `Alpaca :${d.services.alpaca_port} · NMEA tcp :${d.services.nmea_tcp_port}`;
     renderCal(d.calibration);
   } catch (err) {
@@ -1146,18 +1375,36 @@ $("fNtp").onsubmit = async ev => {
   } catch (e) { ltMsg(e.message); }
 };
 
+// A failed or interrupted load (the board busy at start-up, a refresh mid-request, a dropped
+// connection) used to leave the charts blank until the next 30 s update: now it says why and
+// tries again after 3, 6, 12 ... s.
+let histRetry = null, histFails = 0, histSeq = 0;
 async function loadHistory() {
-  const v = $("hours").value;
+  const v = $("hours").value, seq = ++histSeq;
+  clearTimeout(histRetry);
   try {
+    let h;
     if (v.startsWith("d")) {                     // months: one point per night, from the log files
       const days = +v.slice(1);
-      lastHist = { long: true, days, nights: (await api(`/api/trends?nights=${days}`)).nights };
-    } else lastHist = await api(`/api/history?hours=${v}`);
+      h = { long: true, days, nights: (await api(`/api/trends?nights=${days}`)).nights };
+    } else h = await api(`/api/history?hours=${v}`);
+    if (seq !== histSeq) return;                 // a newer load (another span picked) won
+    lastHist = h;
     drawHistory();
-  } catch (e) {}
+    histFails = 0;
+    $("histMsg").hidden = true;
+  } catch (e) {
+    if (seq !== histSeq) return;
+    histFails++;
+    const wait = Math.min(30, 3 * 2 ** (histFails - 1));
+    const m = $("histMsg");
+    m.hidden = false; m.className = "hint err";
+    m.textContent = `Couldn't ${lastHist ? "update" : "load"} the charts (${e.message}); trying again in ${wait} s.`;
+    histRetry = setTimeout(loadHistory, wait * 1000);
+  }
 }
 function drawHistory() {
-  if (!lastHist) return;
+  if (!lastHist || !$("chart").clientWidth) return;     // not laid out yet: the size watcher draws it
   const long = !!lastHist.long;
   $("histL").textContent = long ? "nightly median, Moon down, mag/arcsec² (left)" : "mag/arcsec² (left)";
   $("histR").textContent = long ? `daily low–high band and mean, ${TU()} (right)` : `temperature ${TU()} (right)`;
@@ -1369,7 +1616,17 @@ $("reset").onclick = async () => {
 // ---------------------------------------------------------------- trends
 const DAY = 86400, M_DEG = 111320, RADS = Math.PI / 180;
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const cssv = n => getComputedStyle(document.body).getPropertyValue(n).trim();
+// Chart colours come from the page's CSS variables. Some browsers now and then hand back empty
+// values just after a reload (the canvases then drew in black); fall back to the same palette.
+const PALETTE = {"dark":{"--bg":"#0b0e14","--panel":"#131824","--line":"#232b3b","--text":"#d9dee8","--dim":"#8691a8","--accent":"#7fb2ff","--good":"#6fd39a","--warn":"#f2b94b","--bad":"#ff7a7a","--chart":"#7fb2ff","--chart2":"#f2b94b","--chart3":"#4fd1c5","--chart4":"#c39bff"},"light":{"--bg":"#f3f5f9","--panel":"#ffffff","--line":"#d6dce6","--text":"#18202c","--dim":"#5a6578","--accent":"#2563eb","--good":"#15803d","--warn":"#b45309","--bad":"#c62828","--chart":"#2563eb","--chart2":"#c2410c","--chart3":"#0f8a7e","--chart4":"#7c3aed"},"night":{"--bg":"#000","--panel":"#0d0000","--line":"#2a0000","--text":"#ff3b30","--dim":"#a3221b","--accent":"#ff3b30","--good":"#ff3b30","--warn":"#ff6a4d","--bad":"#ff8c75","--chart":"#ff3b30","--chart2":"#a3221b","--chart3":"#ff6a4d","--chart4":"#8c1c14"}};
+let paletteWarned = false;
+const cssv = n => {
+  const v = getComputedStyle(document.body).getPropertyValue(n).trim() || getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  if (v) return v;
+  const cl = document.body.classList, th = cl.contains("night") ? "night" : cl.contains("light") ? "light" : "dark";
+  if (!paletteWarned) { paletteWarned = true; console.warn("chart colours: CSS variable", n, "came back empty; using the built-in palette"); }
+  return PALETTE[th][n] || PALETTE.dark[n] || "#888";
+};
 const pad2 = v => String(v).padStart(2, "0");
 const mean = v => v.reduce((a, b) => a + b, 0) / v.length;
 const median = v => { const s = [...v].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -1812,11 +2069,16 @@ async function openNight(date, scroll) {
   if (scroll) $("tNight").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
+let trendRetry = null, trendFails = 0;
 async function loadTrends() {
-  try { tData = await api(`/api/trends?nights=${$("tNights").value}`); }
+  clearTimeout(trendRetry);
+  try { tData = await api(`/api/trends?nights=${$("tNights").value}`); trendFails = 0; }
   catch (e) {
-    const why = e.message === OLD_APP ? OLD_APP : "Couldn't load trends: " + e.message;
+    trendFails++;
+    const wait = Math.min(60, 5 * 2 ** (trendFails - 1));
+    const why = e.message === OLD_APP ? OLD_APP : `Couldn't load trends (${e.message}); trying again in ${wait} s.`;
     $("tTable").tBodies[0].innerHTML = `<tr><td colspan="11" style="color:var(--bad)">${why}</td></tr>`;
+    if (e.message !== OLD_APP) trendRetry = setTimeout(loadTrends, wait * 1000);
     return;
   }
   const sel = $("tNight"), keep = sel.value;
@@ -1872,6 +2134,8 @@ async function loadAlert() {
   $("alTag").className = "tag " + (on ? "good" : a.enabled ? "warn" : "");
   $("alVerdict").textContent = !v.ok ? v.error : !v.best ? (v.dark_left_h ? `not clear: no hour of the dark at or under ${a.max_cloud}%` : "no astronomical darkness left tonight")
     : `${v.clear ? "clear" : "not clear enough"}: ${alClock(v.best[0])}–${alClock(v.best[1])} (${v.clear_h} h) at or under ${a.max_cloud}%`;
+  $("alSeeing").textContent = v.seeing_text || (v.ok ? "no seeing forecast yet" : "–");
+  $("alSky").textContent = v.sky_text || (v.ok ? "no estimate yet: needs a night of clear dark readings with a known location" : "–");
   $("alWhen").textContent = `${a.after}${a.tz ? " (" + a.tz + ")" : ""}${a.checking ? " · passed for tonight" : ""}`;
   $("alChecked").textContent = a.checked_night === a.night && a.checked_t ? `${alClock(a.checked_t)} · ${a.checked_result}` : "not yet tonight";
   $("alSent").textContent = a.sent_t ? new Date(a.sent_t * 1000).toLocaleString(undefined, { month: "short", day: "numeric" }) + " " + alClock(a.sent_t) : "never";
@@ -1881,7 +2145,7 @@ async function loadAlert() {
     fc.map(h => `${alClock(h.t)} ${Math.round(h.cloud)}%`).join(" · ") : "";
   const f = $("fAlert").elements;
   if (!alFilled) {                                // fill the form once; don't overwrite typing
-    for (const k of ["enabled", "mqtt", "tls", "pushover"]) f[k].checked = !!a[k];
+    for (const k of ["enabled", "mqtt", "tls", "pushover", "sensor"]) f[k].checked = !!a[k];
     for (const k of ["host", "port", "user", "topic", "max_cloud", "min_hours", "after"]) f[k].value = a[k] ?? "";
     f.format.value = a.format; f.po_priority.value = String(a.po_priority ?? 0);
     alFilled = true;
@@ -1892,7 +2156,7 @@ async function loadAlert() {
 }
 async function alSave() {                       // true when saved
   const f = $("fAlert").elements, body = {};
-  for (const k of ["enabled", "mqtt", "tls", "pushover"]) body[k] = f[k].checked;
+  for (const k of ["enabled", "mqtt", "tls", "pushover", "sensor"]) body[k] = f[k].checked;
   for (const k of ["host", "user", "topic", "after", "format"]) body[k] = f[k].value.trim();
   for (const k of ["port", "max_cloud", "min_hours", "po_priority"]) body[k] = +f[k].value;
   for (const k of ["password", "po_token", "po_user"]) if (f[k].value) body[k] = f[k].value;
@@ -2030,6 +2294,13 @@ $("retSave").onclick = async () => {
 
 $("hours").onchange = loadHistory;
 window.addEventListener("resize", () => { drawHistory(); redrawTrends(); });
+// redraw once the page is fully shown (a reload restored from cache, or a tab brought back)
+window.addEventListener("pageshow", () => { drawHistory(); redrawTrends(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { drawHistory(); redrawTrends(); } });
+if (window.ResizeObserver) {                     // draw once the chart has a size, and again when it changes
+  let w0 = 0;
+  new ResizeObserver(() => { const w = $("chart").clientWidth; if (w && w !== w0) { w0 = w; drawHistory(); } }).observe($("chart"));
+}
 
 refresh(); loadHistory(); loadLogs(); loadTrends();
 setInterval(() => { if (!$("logCard").contains(document.activeElement)) loadLogs(); }, 120000);   // keep the logging tag current
