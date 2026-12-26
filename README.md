@@ -968,7 +968,8 @@ The message is JSON by default:
 {"title": "Clear sky tonight",
  "message": "Clear sky forecast tonight: 9:10 PM to 2:00 AM (4.8 h of astronomical darkness with cloud at or below 12%). Moon 23% lit, 3.1 h dark with the Moon down. Seeing good, about 1–1.25″ (7Timer), jet stream up to 35 kn (good), transparency good. Expected sky: about 20.3 mag/arcsec² with the Moon down, 19.9 while it's up. Bortle 5 (suburban sky), from last night's clear hours, Moon-corrected.",
  "url": "https://www.astrospheric.com/?Latitude=…&Longitude=…&Loc=Forecast",
- "url_title": "Astrospheric forecast", "source": "sqm-meter", "kind": "clear-sky", "night": "2026-12-24",
+ "url_title": "Astrospheric forecast", "source": "sqm-meter", "kind": "clear-sky",
+ "priority": 0, "priority_name": "normal", "night": "2026-12-24",
  "seeing": {"source": "7Timer", "seeing_code": 4, "seeing_arcsec": "1–1.25″", "seeing": "good",
             "seeing_best_code": 4, "seeing_worst_code": 4, "transparency_code": 3, "transparency": "good",
             "transparency_mag_per_airmass": "0.4–0.5", "jet_max_kn": 35, "jet_seeing": "good"},
@@ -986,8 +987,17 @@ mosquitto_sub -h <broker-ip> -u <user> -P <password> -t 'sqm/alerts/#' -v
 
 **Pushover.** On [pushover.net](https://pushover.net/apps/build) create an application (any
 name, e.g. SQM meter) and copy its API token; your user key is on the Pushover dashboard.
-Paste both into the card, tick Pushover and pick a priority. The notification opens the
-Astrospheric link when tapped.
+Paste both into the card and tick Pushover. The notification opens the Astrospheric link when
+tapped.
+
+**Priority.** Each kind of message has its own priority, used by both channels: the clear-sky
+forecast (also used for tests), and, with the cloud sensor, *sky clearing* and *clouds coming
+in*. The levels are Pushover's: **Lowest** (no notification), **Quiet** (no sound), **Normal**,
+**High** (sounds even in your Pushover quiet hours) and **Emergency** (keeps sounding every few
+minutes until you acknowledge it in the app; set how often and for how long, up to 3 hours).
+MQTT has no priority of its own, so the JSON message carries `priority` (-2 to 2) and
+`priority_name` (`lowest`, `quiet`, `normal`, `high`, `emergency`) for Home Assistant or
+Node-RED to act on; for example, Emergency for *clouds coming in* to close a roof.
 
 **Send a test** sends a message on each channel you've ticked and shows which worked. The card
 also shows tonight's forecast window, the hourly cloud cover through the dark, when the daily
