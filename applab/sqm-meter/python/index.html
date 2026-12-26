@@ -372,13 +372,16 @@
         </div>
         <div class="fix" id="scModel" hidden>
           <div class="sl md"><label for="mdPreset">Telescope</label><select id="mdPreset"></select><span></span></div>
+          <div class="sl md"><label for="mdMount">Mount</label><select id="mdMount"></select><span></span></div>
           <div class="mdg">
             <label>Tube length <span><input type="number" id="md_ota_len_mm" min="150" max="2500" step="10"> mm</span></label>
             <label>Tube diameter <span><input type="number" id="md_ota_d_mm" min="40" max="500" step="5"> mm</span></label>
             <label title="Rings or dovetail: from the saddle to the bottom of the tube">Rings, saddle to tube <span><input type="number" id="md_rings_mm" min="0" max="300" step="5"> mm</span></label>
             <label class="eqonly" title="Along the declination axis, from the polar (RA) axis to the saddle">RA axis to saddle <span><input type="number" id="md_saddle_mm" min="40" max="600" step="5"> mm</span></label>
-            <label title="Width of the mount head (RA housing): about 110 for an EQ5 class mount, 150 for an EQ6, 200 for a big mount">Mount head <span><input type="number" id="md_head_mm" min="60" max="400" step="5"> mm</span></label>
+            <label title="Width of the mount head (RA housing): about 115 for an EQ5 class mount, 150 for an EQ6, 210 for a big mount">Mount head <span><input type="number" id="md_head_mm" min="60" max="400" step="5"> mm</span></label>
             <label class="eqonly" title="From the RA axis to the end of the counterweight shaft">Counterweight shaft <span><input type="number" id="md_cw_mm" min="100" max="1000" step="10"> mm</span></label>
+            <label>Stand <span><select id="mdStand" style="width:7.5em"><option value="tripod">Steel tripod</option><option value="pier">Pier</option></select></span></label>
+            <label title="From the ground to the mount head: about 950 mm on an EQ6's own tripod with the legs out">Height to the mount head <span><input type="number" id="md_stand_mm" min="300" max="2000" step="10"> mm</span></label>
           </div>
           <p class="hint">Only the look of the 3D view: the telescope sits the saddle distance plus the rings plus half its
             diameter out from the RA axis, as on the real mount. The whole model is scaled to fit the sky dome.</p>
@@ -1075,22 +1078,31 @@ const S3 = { yaw: S3_DEF.yaw, pitch: S3_DEF.pitch, m: null, pose: null, shown: n
              touched: { alt: false, az: false } };
 try { const v = localStorage.getItem("sqm.mount"); if (v === "eq" || v === "altaz") S3.mount = v; } catch (e) {}
 // The 3D model's telescope and mount, in millimetres (saved on the board, so every device shows the same)
-const S3_PRESETS = {
-  refractor80:  { name: "80 mm refractor",            ota_len_mm: 560, ota_d_mm: 95,  rings_mm: 30, saddle_mm: 150, head_mm: 110, cw_mm: 330 },
-  refractor120: { name: "120–130 mm refractor",       ota_len_mm: 900, ota_d_mm: 150, rings_mm: 40, saddle_mm: 170, head_mm: 150, cw_mm: 420 },
-  sct8:         { name: "8″ SCT",                     ota_len_mm: 480, ota_d_mm: 230, rings_mm: 15, saddle_mm: 160, head_mm: 150, cw_mm: 420 },
-  sct11:        { name: "11″ SCT or EdgeHD",          ota_len_mm: 610, ota_d_mm: 310, rings_mm: 15, saddle_mm: 190, head_mm: 200, cw_mm: 500 },
-  newt8:        { name: "8″ Newtonian f/5",           ota_len_mm: 980, ota_d_mm: 240, rings_mm: 45, saddle_mm: 170, head_mm: 150, cw_mm: 450 },
-  rc8:          { name: "8″ Ritchey–Chrétien",        ota_len_mm: 520, ota_d_mm: 230, rings_mm: 40, saddle_mm: 160, head_mm: 150, cw_mm: 420 },
+const S3_PRESETS = {                                              // telescopes
+  refractor80:  { name: "80 mm refractor",            ota_len_mm: 560, ota_d_mm: 95,  rings_mm: 30 },
+  refractor120: { name: "120–130 mm refractor",       ota_len_mm: 900, ota_d_mm: 150, rings_mm: 40 },
+  sct8:         { name: "8″ SCT",                     ota_len_mm: 480, ota_d_mm: 230, rings_mm: 15 },
+  sct11:        { name: "11″ SCT or EdgeHD",          ota_len_mm: 610, ota_d_mm: 310, rings_mm: 15 },
+  newt8:        { name: "8″ Newtonian f/5",           ota_len_mm: 980, ota_d_mm: 240, rings_mm: 45 },
+  rc8:          { name: "8″ Ritchey–Chrétien",        ota_len_mm: 520, ota_d_mm: 230, rings_mm: 40 },
 };
-const S3_FIELDS = ["ota_len_mm", "ota_d_mm", "rings_mm", "saddle_mm", "head_mm", "cw_mm"];
-S3.model = { preset: "refractor80", ...S3_PRESETS.refractor80 };
+const S3_MOUNTS = {                                               // mount sizes (generic, by class)
+  eq5: { name: "EQ5 class",              head_mm: 115, saddle_mm: 140, cw_mm: 330, stand_mm: 950 },
+  eq6: { name: "EQ6 class",              head_mm: 150, saddle_mm: 165, cw_mm: 420, stand_mm: 1000 },
+  big: { name: "Large (EQ8 / CEM120 class)", head_mm: 210, saddle_mm: 210, cw_mm: 520, stand_mm: 1050 },
+};
+const S3_FIELDS = ["ota_len_mm", "ota_d_mm", "rings_mm", "saddle_mm", "head_mm", "cw_mm", "stand_mm"];
+S3.model = { preset: "refractor80", ...S3_PRESETS.refractor80, mount_preset: "eq6", ...S3_MOUNTS.eq6, stand: "tripod" };
+delete S3.model.name;
 S3.modelEdit = false;
 function s3geo() {                                                // model sizes in scene units (dome radius 1)
   const M = S3.model, off = M.saddle_mm + M.rings_mm + M.ota_d_mm / 2;
-  const k = Math.min(1 / 900, 0.78 / Math.max(M.ota_len_mm / 2 + off, M.cw_mm + M.head_mm * 0.5, 1));
+  const k = Math.min(1 / 700, 0.8 / Math.max(M.ota_len_mm / 2 + off, M.cw_mm + M.head_mm * 0.5, 1));
   const v = {}; for (const f of S3_FIELDS) v[f.replace("_mm", "")] = M[f] * k;
   v.off = off * k;
+  // the ground sits the stand's height below the mount head (kept on the canvas)
+  v.gz = -Math.max(0.3, Math.min(1.4, 0.06 + M.stand_mm * k));
+  v.tripod = M.stand !== "pier";
   return v;
 }
 const R3 = Math.PI / 180;
@@ -1113,7 +1125,9 @@ function s3update(m) {
     const mm = m.model;
     if (mm.mount === "eq" || mm.mount === "altaz") S3.mount = mm.mount;
     for (const f of S3_FIELDS) if (typeof mm[f] === "number") S3.model[f] = mm[f];
+    if (mm.stand === "tripod" || mm.stand === "pier") S3.model.stand = mm.stand;
     if (mm.preset) S3.model.preset = mm.preset;
+    if (mm.mount_preset) S3.model.mount_preset = mm.mount_preset;
     s3showMount();
   }
   else {
@@ -1148,7 +1162,8 @@ function s3cam(W, H) {
   const c = [cp * Math.sin(y), cp * Math.cos(y), sp];           // towards the viewer
   const r = [-Math.cos(y), Math.sin(y), 0];                       // screen right
   const u = v3cross(c, r);                                        // screen up
-  const top = Math.max(cp, 1.12 * sp - 0.32 * cp) + 0.1, bot = -(1.12 * sp + 0.32 * cp) - 0.08;
+  const gz = -s3geo().gz;
+  const top = Math.max(cp, 1.12 * sp - gz * cp) + 0.1, bot = -(1.12 * sp + gz * cp) - 0.08;
   const k = Math.min(W / 2.55, H / (top - bot));
   const cx = W / 2, cy = H / 2 + k * (top + bot) / 2;
   return { c, r, u, k, cx, cy, proj: v => [cx + k * v3dot(v, r), cy - k * v3dot(v, u), v3dot(v, c)] };
@@ -1167,6 +1182,27 @@ function cyl3(p0, p1, R) {                                       // a cylinder f
   const circ = c0 => Array.from({ length: 24 }, (_, i) => { const t = i / 24 * 2 * Math.PI; return v3add(v3add(c0, a, R * Math.cos(t)), b, R * Math.sin(t)); });
   return { e0: circ(p0), e1: circ(p1), p0, p1, ax, R };
 }
+function box3(c, ax, ay, hx, hy, hz) {                            // box at c with axes ax, ay, ax×ay and half sizes
+  ax = v3norm(ax); ay = v3norm(v3add(ay, ax, -v3dot(ay, ax))); const az = v3cross(ax, ay);
+  const pt = (i, j, k) => v3add(v3add(v3add(c, ax, i * hx), ay, j * hy), az, k * hz);
+  const faces = [[ax, [[1, -1, -1], [1, 1, -1], [1, 1, 1], [1, -1, 1]]], [v3mul(ax, -1), [[-1, -1, -1], [-1, -1, 1], [-1, 1, 1], [-1, 1, -1]]],
+                 [ay, [[-1, 1, -1], [-1, 1, 1], [1, 1, 1], [1, 1, -1]]], [v3mul(ay, -1), [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1]]],
+                 [az, [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]]], [v3mul(az, -1), [[-1, -1, -1], [-1, 1, -1], [1, 1, -1], [1, -1, -1]]]];
+  return { box: true, c, faces: faces.map(([n, q]) => [n, q.map(v => pt(...v))]) };
+}
+function drawBox(g, P, cam, bx, col, kind, C, stale) {
+  const base = (stale ? 0.5 : 1) * (document.body.classList.contains("night") ? 0.6 : 1);
+  const lo = kind === "dark" ? 0.2 : 0.3, hi = kind === "dark" ? 0.45 : 0.85;
+  const light = v3norm(v3add(v3add(cam.u, cam.c, 0.7), cam.r, -0.5));
+  for (const [n, q] of bx.faces) {
+    if (v3dot(n, cam.c) <= 0) continue;                            // faces away from the viewer
+    const pts = q.map(P);
+    g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.closePath();
+    g.fillStyle = C.bg; g.fill();
+    g.fillStyle = alpha(col, (lo + (hi - lo) * Math.max(0, v3dot(n, light))) * base); g.fill();
+    g.strokeStyle = alpha(col, 0.45 * base); g.lineWidth = 0.8; g.stroke();
+  }
+}
 function drawCyl(g, P, cam, cy, col, kind, C, stale) {
   const hl = hull2(cy.e0.concat(cy.e1).map(P));
   g.beginPath(); hl.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.closePath();
@@ -1175,7 +1211,8 @@ function drawCyl(g, P, cam, cy, col, kind, C, stale) {
     return;
   }
   const q0 = P(cy.p0), q1 = P(cy.p1), L = Math.hypot(q1[0] - q0[0], q1[1] - q0[1]), rp = cy.R * cam.k;
-  const base = (stale ? 0.5 : 1) * (document.body.classList.contains("night") ? 0.6 : 1), lo = kind === "weight" ? 0.35 : 0.22, hi = kind === "ota" ? 0.85 : 0.6;
+  const base = (stale ? 0.5 : 1) * (document.body.classList.contains("night") ? 0.6 : 1);
+  const lo = kind === "weight" || kind === "dark" ? 0.2 : 0.22, hi = kind === "ota" || kind === "white" ? 0.85 : kind === "dark" ? 0.42 : 0.6;
   if (L > 1) {                                                    // light from one side across the tube
     const nx = -(q1[1] - q0[1]) / L, ny = (q1[0] - q0[0]) / L, mx = (q0[0] + q1[0]) / 2, my = (q0[1] + q1[1]) / 2;
     const gr = g.createLinearGradient(mx - nx * rp, my - ny * rp, mx + nx * rp, my + ny * rp);
@@ -1279,7 +1316,7 @@ function draw3d() {
     }
     g.setLineDash([]);
   };
-  const GZ = -0.32, GR = 1.12;
+  const GZ = s3geo().gz, GR = 1.12;
   // ground and its spokes
   poly(ring(GZ, GR).map(P), true); g.fillStyle = alpha(C.line, 0.5); g.fill();
   g.strokeStyle = C.line; g.lineWidth = 1; g.stroke();
@@ -1325,32 +1362,84 @@ function draw3d() {
   // the mount and telescope, as solids shaded like cylinders, nearest drawn last
   const eq = S3.mount === "eq" && p.azKnown && clk.lat != null;
   const parts = [];
-  const cyl = (p0, p1, R, col, kind) => parts.push({ c: cyl3(p0, p1, R), col, kind, dep: v3dot(v3mul(v3add(p0, p1), 0.5), cam.c) });
+  const cyl = (p0, p1, R, col, kind, dep) => parts.push({ c: cyl3(p0, p1, R), col, kind, dep: dep ?? v3dot(v3mul(v3add(p0, p1), 0.5), cam.c) });
+  const box = (c, ax, ay, hx, hy, hz, col, kind) => parts.push({ c: box3(c, ax, ay, hx, hy, hz), col, kind, dep: v3dot(c, cam.c) });
+  const WH = C.text, DK = C.dim, h = G.head;
+  // the stand, from the ground up to `top`: a steel tripod (one leg towards the pole, as you'd set
+  // up an EQ6) with its accessory tray, or a pier
+  const stand = top => {
+    const ht = top - GZ;
+    if (G.tripod) {
+      const rTop = h * 0.6, rFoot = Math.min(0.95, Math.max(0.3, ht * 0.5)), legR = Math.max(0.008, h * 0.1);
+      const az0 = clk.lat != null && clk.lat < 0 ? 180 : 0;
+      for (const t of [0, 120, 240]) {
+        const a = (t + az0) * R3, s0 = Math.sin(a), c0 = Math.cos(a);
+        const top3 = [rTop * s0, rTop * c0, top - h * 0.06], foot = [rFoot * s0, rFoot * c0, GZ];
+        const knee = v3add(top3, v3add(foot, top3, -1), 0.55);
+        cyl(top3, knee, legR, DK, "mount");                                   // upper leg
+        cyl(knee, foot, legR * 0.75, DK, "mount");                            // lower (extension) leg
+        cyl(knee, v3add(knee, v3add(foot, top3, -1), 0.04), legR * 1.25, DK, "dark");   // leg clamp
+        cyl(foot, v3add(foot, [0, 0, 0.012]), legR * 1.3, DK, "dark");        // foot
+      }
+      const zt = GZ + ht * 0.42, f = 1 - 0.42, rt = rTop + (rFoot - rTop) * f;
+      cyl([0, 0, zt - 0.005], [0, 0, zt + 0.005], rt * 0.45, DK, "dark");     // accessory tray
+      for (const t of [0, 120, 240]) { const a = (t + az0) * R3; cyl([0, 0, zt], [rt * Math.sin(a), rt * Math.cos(a), zt], legR * 0.4, DK, "dark"); }
+      cyl([0, 0, top - h * 0.12], [0, 0, top], rTop * 1.12, DK, "mount");     // tripod head
+    } else {
+      const R = Math.max(0.03, h * 0.6);
+      cyl([0, 0, GZ], [0, 0, top - 0.02], R, DK, "mount");
+      cyl([0, 0, GZ], [0, 0, GZ + 0.015], R * 1.8, DK, "dark");
+      cyl([0, 0, top - 0.025], [0, 0, top], R * 1.3, DK, "mount");
+    }
+  };
   const d = v3dir(sh.alt, sh.az);
-  let pose = null, otaFront;
+  let pose = null, otaFront, otaC;
+  const ota = (O, L2) => {                                                  // tube, focuser, rings drawn on top of the tube
+    const tube = cyl3(v3add(O, d, -L2), v3add(O, d, L2), G.ota_d / 2), dep = v3dot(O, cam.c);
+    parts.push({ c: tube, col: WH, kind: "ota", dep });
+    cyl(v3add(O, d, -L2), v3add(O, d, -L2 - h * 0.25), G.ota_d * 0.17, DK, "dark", dep - 1e-4);   // focuser
+    for (const f of [-0.28, 0.28]) cyl(v3add(O, d, (f - 0.025) * G.ota_len), v3add(O, d, (f + 0.025) * G.ota_len), G.ota_d / 2 * 1.08, DK, "dark", dep + 1e-4);
+    otaFront = v3add(O, d, L2); otaC = O;
+  };
   if (eq) {
+    // a German equatorial head in the EQ6 manner: azimuth base and latitude yoke, a big RA housing
+    // along the polar axis with its motor box and polar-scope cap, the declination housing across
+    // the top, a dovetail saddle, and the counterweight shaft
     pose = eqPose(d, S3.flip, G);
     const { P: Pa, D, s: sd, head, Q, O } = pose, L2 = G.ota_len / 2;
-    cyl([0, 0, GZ], v3add(head, [0, 0, -G.head * 0.7]), Math.max(0.03, G.head * 0.6), C.dim, "mount");      // pier
-    cyl(v3add(head, Pa, -G.head), v3add(Q, Pa, G.head * 0.4), G.head / 2, C.dim, "mount");                    // RA axis housing
-    cyl(v3add(Q, D, -G.head * 0.45 * sd), v3add(Q, D, G.saddle * sd), G.head * 0.36, C.dim, "mount");         // Dec axis housing
-    cyl(v3add(Q, D, G.saddle * sd), v3add(Q, D, (G.saddle + Math.min(G.rings, 0.012)) * sd), Math.min(G.head * 0.5, L2 * 0.6), C.dim, "mount");  // saddle
-    if (G.rings > 0.004) for (const f of [-0.28, 0.28])                                                     // tube rings
-      cyl(v3add(v3add(Q, D, G.saddle * sd), d, f * G.ota_len), v3add(v3add(O, D, -G.ota_d / 2 * sd), d, f * G.ota_len), Math.max(0.006, G.ota_d * 0.08), C.dim, "mount");
-    cyl(v3add(Q, D, -G.head * 0.45 * sd), v3add(Q, D, -G.cw * sd), Math.max(0.007, G.head * 0.11), C.dim, "mount");   // counterweight shaft
-    cyl(v3add(Q, D, -(G.cw * 0.78 - G.head * 0.2) * sd), v3add(Q, D, -(G.cw * 0.78 + G.head * 0.2) * sd), G.head * 0.75, C.dim, "weight");
-    cyl(v3add(O, d, -L2), v3add(O, d, L2), G.ota_d / 2, C.text, "ota");
-    otaFront = v3add(O, d, L2);
+    const ex = v3norm(v3cross([0, 0, 1], Pa)), ns = v3cross(ex, [0, 0, 1]);
+    const zb0 = head[2] - h * 0.62, zb1 = head[2] - h * 0.4;
+    stand(zb0);
+    cyl([0, 0, zb0], [0, 0, zb1], h * 0.5, WH, "white");                   // azimuth base
+    for (const sg of [-1, 1]) box([ex[0] * 0.34 * h * sg, ex[1] * 0.34 * h * sg, head[2] - h * 0.18], ex, ns, h * 0.05, h * 0.34, h * 0.26, WH, "white");   // yoke
+    cyl(v3add([0, 0, zb1 + h * 0.06], ns, h * 0.36), v3add([0, 0, zb1 + h * 0.06], ns, h * 0.62), h * 0.05, DK, "dark");   // latitude bolts
+    cyl(v3add([0, 0, zb1 + h * 0.06], ns, -h * 0.36), v3add([0, 0, zb1 + h * 0.06], ns, -h * 0.62), h * 0.05, DK, "dark");
+    cyl(v3add(head, Pa, -h * 0.62), v3add(Q, Pa, -h * 0.3), h * 0.42, WH, "white");           // RA housing
+    cyl(v3add(head, Pa, -h * 0.62), v3add(head, Pa, -h * 0.75), h * 0.17, DK, "dark");       // polar scope cap
+    cyl(v3add(Q, Pa, -h * 0.36), v3add(Q, Pa, -h * 0.3), h * 0.45, DK, "dark");              // RA clutch ring
+    box(v3add(v3add(head, ex, h * 0.47), Pa, -h * 0.1), ex, Pa, h * 0.08, h * 0.36, h * 0.3, DK, "dark");   // RA motor box
+    cyl(v3add(Q, D, -h * 0.5 * sd), v3add(Q, D, (G.saddle - h * 0.06) * sd), h * 0.36, WH, "white");   // Dec housing
+    box(v3add(v3add(Q, D, h * 0.12 * sd), Pa, h * 0.4), D, Pa, h * 0.22, h * 0.08, h * 0.24, DK, "dark");  // Dec motor box
+    const t = Math.max(h * 0.08, Math.min(G.rings, h * 0.14));            // dovetail bar thickness
+    box(v3add(Q, D, (G.saddle - h * 0.01) * sd), D, d, h * 0.05, h * 0.62, h * 0.33, DK, "dark");      // saddle clamp
+    cyl(v3add(v3add(Q, D, (G.saddle - h * 0.01) * sd), v3cross(D, d), h * 0.33), v3add(v3add(Q, D, (G.saddle - h * 0.01) * sd), v3cross(D, d), h * 0.5), h * 0.06, DK, "dark");  // clamp knob
+    const dvt = v3add(Q, D, (G.saddle + h * 0.04 + t / 2) * sd);
+    box(dvt, D, d, t / 2, Math.max(h * 0.7, G.ota_len * 0.33), h * 0.2, DK, "dark");       // dovetail bar
+    for (const f of [-0.28, 0.28]) cyl(v3add(v3add(dvt, D, t / 2 * sd), d, f * G.ota_len), v3add(v3add(O, D, -G.ota_d / 2 * sd), d, f * G.ota_len), Math.max(0.005, h * 0.06), DK, "dark");  // ring feet
+    cyl(v3add(Q, D, -h * 0.5 * sd), v3add(Q, D, -G.cw * sd), Math.max(0.006, h * 0.055), DK, "mount");   // counterweight shaft
+    cyl(v3add(Q, D, -(G.cw * 0.72 - h * 0.17) * sd), v3add(Q, D, -(G.cw * 0.72 + h * 0.17) * sd), h * 0.55, DK, "weight");
+    cyl(v3add(Q, D, -G.cw * sd), v3add(Q, D, -(G.cw + h * 0.05) * sd), h * 0.12, DK, "dark");   // safety stop
+    ota(O, L2);
   } else {
-    const piv = [0, 0, -0.14], e = [Math.cos(sh.az * R3), -Math.sin(sh.az * R3), 0], a = G.ota_d / 2 + G.head * 0.25;
-    for (const t of [30, 150, 270]) cyl(piv, [0.34 * Math.sin(t * R3), 0.34 * Math.cos(t * R3), GZ], 0.016, C.dim, "mount");
-    cyl(v3add(piv, [0, 0, -0.04]), v3add(piv, [0, 0, 0.01]), a * 1.15, C.dim, "mount");
-    for (const sg of [-1, 1]) cyl(v3add(piv, e, a * sg), v3mul(e, a * sg), Math.max(0.01, G.head * 0.12), C.dim, "mount");
-    cyl(v3mul(d, -G.ota_len / 2), v3mul(d, G.ota_len / 2), G.ota_d / 2, C.text, "ota");
-    otaFront = v3mul(d, G.ota_len / 2);
+    const a = G.ota_d / 2 + h * 0.28, zb = -(a + h * 0.2), e = [Math.cos(sh.az * R3), -Math.sin(sh.az * R3), 0];
+    stand(zb - h * 0.12);
+    cyl([0, 0, zb - h * 0.12], [0, 0, zb], a * 1.1, WH, "white");           // azimuth base
+    for (const sg of [-1, 1]) box(v3add([0, 0, zb / 2], e, a * sg), e, [0, 0, 1], h * 0.06, h * 0.3, -zb / 2, WH, "white");   // fork arms
+    for (const sg of [-1, 1]) cyl(v3mul(e, (a - h * 0.06) * sg), v3mul(e, (G.ota_d / 2) * sg), h * 0.12, DK, "dark");    // altitude bearings
+    ota([0, 0, 0], G.ota_len / 2);
   }
   parts.sort((x, y) => x.dep - y.dep);
-  for (const pt of parts) drawCyl(g, P, cam, pt.c, pt.col, pt.kind, C, p.stale);
+  for (const pt of parts) (pt.c.box ? drawBox : drawCyl)(g, P, cam, pt.c, pt.col, pt.kind, C, p.stale);
   const label = (q, txt, col) => {
     g.font = "12px system-ui, sans-serif"; g.textAlign = q[0] > W - 90 ? "right" : "left"; g.textBaseline = "bottom";
     g.fillStyle = col; g.fillText(txt, q[0] + (q[0] > W - 90 ? -8 : 8), q[1] - 6);
@@ -1448,8 +1537,13 @@ function s3showMount() {
 {
   const sel = $("mdPreset");
   sel.innerHTML = Object.entries(S3_PRESETS).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join("") + '<option value="custom">Custom</option>';
+  const msel = $("mdMount");
+  msel.innerHTML = Object.entries(S3_MOUNTS).map(([k, v]) => `<option value="${k}">${v.name}</option>`).join("") + '<option value="custom">Custom</option>';
+  const MFIELDS = ["head_mm", "saddle_mm", "cw_mm", "stand_mm"];
   const fill = () => {
     sel.value = S3_PRESETS[S3.model.preset] ? S3.model.preset : "custom";
+    msel.value = S3_MOUNTS[S3.model.mount_preset] ? S3.model.mount_preset : "custom";
+    $("mdStand").value = S3.model.stand || "tripod";
     for (const f of S3_FIELDS) $("md_" + f).value = S3.model[f];
   };
   let saved = null;
@@ -1463,16 +1557,27 @@ function s3showMount() {
   $("scModelOpen").onclick = () => open(!S3.modelEdit);
   $("mdCancel").onclick = () => open(false);
   sel.onchange = () => {
-    if (S3_PRESETS[sel.value]) { S3.model = { preset: sel.value, ...S3_PRESETS[sel.value] }; delete S3.model.name; fill(); }
+    if (S3_PRESETS[sel.value]) { S3.model = { ...S3.model, preset: sel.value, ...S3_PRESETS[sel.value] }; delete S3.model.name; fill(); }
     else S3.model.preset = "custom";
+    draw3d();
+  };
+  msel.onchange = () => {
+    if (S3_MOUNTS[msel.value]) { S3.model = { ...S3.model, mount_preset: msel.value, ...S3_MOUNTS[msel.value] }; delete S3.model.name; fill(); }
+    else S3.model.mount_preset = "custom";
     draw3d();
   };
   for (const f of S3_FIELDS) $("md_" + f).oninput = () => {
     const v = parseFloat($("md_" + f).value);
-    if (isFinite(v) && v >= +$("md_" + f).min && v <= +$("md_" + f).max) { S3.model[f] = v; S3.model.preset = "custom"; sel.value = "custom"; draw3d(); }
+    if (isFinite(v) && v >= +$("md_" + f).min && v <= +$("md_" + f).max) {
+      S3.model[f] = v;
+      if (MFIELDS.includes(f)) { S3.model.mount_preset = "custom"; msel.value = "custom"; }
+      else { S3.model.preset = "custom"; sel.value = "custom"; }
+      draw3d();
+    }
   };
+  $("mdStand").onchange = () => { S3.model.stand = $("mdStand").value; draw3d(); };
   $("mdSave").onclick = async () => {
-    const body = { mount: S3.mount, preset: S3.model.preset };
+    const body = { mount: S3.mount, preset: S3.model.preset, mount_preset: S3.model.mount_preset, stand: S3.model.stand };
     for (const f of S3_FIELDS) body[f] = S3.model[f];
     try { await api("/api/settings/scope3d", body); saved = null; open(false); fxMsg("3D model saved on the board.", "ok"); }
     catch (e) { $("mdMsg").textContent = e.message; $("mdMsg").className = "err"; }
