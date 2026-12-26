@@ -827,13 +827,46 @@ document.querySelectorAll(".seg.mode button").forEach(b => b.onclick = () => set
 let lastMotion = null, lastPointing = null;
 let lastHist = null;
 
-// display mode: light / dark (default) / night (red only); remembered on this device
+// Display choices (theme, folded cards, the GPS-position fade, the 3D view's pier side) are kept on
+// the board, so every device shows the same; this browser keeps a copy only to paint the theme
+// before the first answer from the board arrives.
+let uiPending = 0, uiSeen = null, uiMigrated = false;
+function uiSave(patch) {
+  uiPending = Date.now();
+  api("/api/settings/ui", patch).catch(() => {}).finally(() => { uiPending = Date.now(); });
+}
+function uiApply(ui) {                            // the board's choices, from /api/current
+  if (!ui || Date.now() - uiPending < 4000) return;
+  if (!Object.keys(ui).length && !uiMigrated) {   // nothing on the board yet: offer what this browser had
+    uiMigrated = true;
+    const up = {}, folds = {};
+    try {
+      const t = localStorage.getItem("theme"); if (t) up.theme = t;
+      const f = localStorage.getItem("posFade"); if (f != null) up.pos_fade = +f;
+      for (const c of document.querySelectorAll(".card.fold")) { const v = localStorage.getItem("fold-" + c.dataset.fold); if (v != null) folds[c.dataset.fold] = v === "1"; }
+    } catch (e) {}
+    if (Object.keys(folds).length) up.folds = folds;
+    if (Object.keys(up).length) uiSave(up);
+    return;
+  }
+  const key = JSON.stringify(ui);
+  if (key === uiSeen) return;
+  uiSeen = key;
+  if (ui.theme && ui.theme !== currentTheme()) setTheme(ui.theme, false);
+  for (const c of document.querySelectorAll(".card.fold"))
+    if (ui.folds && typeof ui.folds[c.dataset.fold] === "boolean" && c._setFold) c._setFold(ui.folds[c.dataset.fold], false);
+  if (ui.pos_fade != null && $("nFade") && $("nFade").value !== String(ui.pos_fade)) { $("nFade").value = String(ui.pos_fade); fadeChanged(false); }
+  if (typeof ui.flip === "boolean" && ui.flip !== S3.flip) { S3.flip = ui.flip; $("sc3dFlip").setAttribute("aria-pressed", String(S3.flip)); draw3d(); }
+}
+
+// display mode: light / dark (default) / night (red only)
 function currentTheme() { return document.body.classList.contains("light") ? "light" : document.body.classList.contains("night") ? "night" : "dark"; }
-function setTheme(t) {
+function setTheme(t, save = true) {
   document.body.classList.remove("light", "night");
   if (t === "light" || t === "night") document.body.classList.add(t);
   document.querySelectorAll(".seg.theme button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.theme === t)));
   try { localStorage.setItem("theme", t); localStorage.removeItem("night"); } catch (e) {}
+  if (save) uiSave({ theme: t });
   drawHistory(); redrawTrends();
 }
 document.querySelectorAll(".seg.theme button").forEach(b => {
@@ -1567,7 +1600,7 @@ function s3pick(x, y) {
     s3showMount(); draw3d();
     try { await api("/api/settings/scope3d", { mount: S3.mount }); } catch (e) {}   // an older app just keeps it in this browser
   };
-  $("sc3dFlip").onclick = () => { S3.flip = !S3.flip; $("sc3dFlip").setAttribute("aria-pressed", String(S3.flip)); draw3d(); };
+  $("sc3dFlip").onclick = () => { S3.flip = !S3.flip; $("sc3dFlip").setAttribute("aria-pressed", String(S3.flip)); draw3d(); uiSave({ flip: S3.flip }); };
   s3showMount();
 }
 function s3showMount() {
@@ -1745,6 +1778,7 @@ async function refresh() {
     const d = await api("/api/current");
     if (d.temp_unit && d.temp_unit !== UNIT && !unitPending) { setUnit(d.temp_unit, false); return; }
     if (d.mode && d.mode !== MODE && !modePending) setMode(d.mode, false);
+    uiApply(d.ui);
     const s = d.sqm, t = d.tsl2591, e = d.environment;
     lastCloud = d.cloud;
     const live = t.available && !t.stale;
@@ -2548,10 +2582,12 @@ function fadeNote() {
 }
 try { const f = localStorage.getItem("posFade"); if (f != null && $("nFade")) $("nFade").value = f; } catch (e) {}
 fadeNote();
-$("nFade")?.addEventListener("change", () => {
+function fadeChanged(save) {
   try { localStorage.setItem("posFade", $("nFade").value); } catch (e) {}
+  if (save) uiSave({ pos_fade: +$("nFade").value });
   fadeNote(); const cv = $("nScatter"); if (cv._o) { cv._o.half = fadeHalf(); cv._hi = null; drawScatter(cv); }
-});
+}
+$("nFade")?.addEventListener("change", () => fadeChanged(true));
 setInterval(() => { const cv = $("nScatter"); if (cv._o && cv._o.live) drawScatter(cv); }, 60000);
 function scatter(cv, o) { cv._o = o; cv._draw = drawScatter; drawScatter(cv); hookHover(cv); }
 function drawScatter(cv) {
@@ -2897,13 +2933,17 @@ function updateSel() {
   $("delSel").textContent = n ? `Delete selected (${n})` : "Delete selected";
 }
 
-// collapsible cards (Calibration, Log files): click the title; remembered on this device
+// collapsible cards: click the title; kept on the board (and copied here for the first paint)
 document.querySelectorAll(".card.fold").forEach(card => {
   const btn = card.querySelector(".foldbtn"), key = "fold-" + card.dataset.fold;
-  const set = closed => { card.classList.toggle("collapsed", closed); btn.setAttribute("aria-expanded", String(!closed)); };
-  try { set(localStorage.getItem(key) === "1"); } catch (e) {}
-  btn.onclick = () => { const closed = !card.classList.contains("collapsed"); set(closed);
-    try { localStorage.setItem(key, closed ? "1" : "0"); } catch (e) {} };
+  const set = (closed, save) => {
+    card.classList.toggle("collapsed", closed); btn.setAttribute("aria-expanded", String(!closed));
+    try { localStorage.setItem(key, closed ? "1" : "0"); } catch (e) {}
+    if (save) uiSave({ folds: { [card.dataset.fold]: closed } });
+  };
+  card._setFold = set;
+  try { set(localStorage.getItem(key) === "1", false); } catch (e) {}
+  btn.onclick = () => set(!card.classList.contains("collapsed"), true);
 });
 
 // ---------------------------------------------------------------- clear-sky alert (MQTT / Pushover)
