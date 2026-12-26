@@ -250,9 +250,15 @@ place("Connector_PinSocket_2.54mm", "PinSocket_1x05_P2.54mm_Vertical", "J7", "LS
 for k, (hx, hy) in enumerate([(2.54, 2.54), (30.48, 2.54), (2.54, 17.78), (30.48, 17.78)]):
     h = place("MountingHole", "MountingHole_2.7mm_M2.5", f"H{k + 1}", "M2.5", IMU0[0] + hx, IMU0[1] - hy)
     h.Reference().SetVisible(False)
-# any Qwiic / STEMMA QT breakout: JST SH 4-pin, GND 3V3 SDA SCL, cable out of the right edge
-place("Connector_JST", "JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal", "J4", "Qwiic", 37.3, 22.8, rot=90,
-      pads={"1": "GND", "2": "+3V3", "3": "SDA", "4": "SCL", "MP": "GND"})
+# two Qwiic / STEMMA QT sockets (JST SH 4-pin, GND 3V3 SDA SCL), wired in parallel: J4 with its
+# cable out of the right edge, J13 out of the left edge (under the LSM9DS1 module, which stands
+# 8.5 mm up on its sockets, so the plug goes in from the side). Chain the UNO Q or the Modulino on
+# one and another Qwiic board on the other. (The right edge has no room for two: the UNO's
+# mounting hole is above J4 and the MLX90614 below it.)
+QW = {"1": "GND", "2": "+3V3", "3": "SDA", "4": "SCL", "MP": "GND"}
+place("Connector_JST", "JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal", "J4", "Qwiic", 37.3, 22.8, rot=90, pads=QW)
+place("Connector_JST", "JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal", "J13", "Qwiic", -27.94 + (40.64 - 37.3), 12.84,
+      rot=-90, pads=QW)
 # and 0.1" pads for anything else: 3V3 GND SDA SCL
 place("Connector_PinHeader_2.54mm", "PinHeader_1x04_P2.54mm_Vertical", "J3", "I2C", 14.0, 27.0, rot=90, pads={
     "1": "+3V3", "2": "GND", "3": "SDA", "4": "SCL"})
@@ -340,6 +346,8 @@ for k, nm in enumerate(["SDOM", "SDOAG", "CSM", "CSAG", "SDA", "SCL", "GND", "3V
 for k, nm in enumerate(["DEN", "INT2", "INT1", "DRDY", "INTM"]):
     text(nm, IMU0[0] + 11.43 + 2.54 * k, IMU0[1] - 13.6, 0.8, rot=90)
 text("Qwiic", 37.3, 17.1, 0.8)
+text("Qwiic", -20.2, 9.4, 0.8, rot=90)                    # J13, under the module
+text("Qwiic", -24.6, 7.6, 0.8, layer=pcbnew.B_SilkS)     # and on the back, seen with the module on
 # GPS
 text("NEO-M8N GPS", NEO[0], NEO[1] - 9.6, 0.8)
 text("GPS ANT (SMA)", -22.8, RFY + 4.5, 0.8)
@@ -361,7 +369,7 @@ text("TSL2591 NEO-M8N BMP581 MLX90614", -10.0, 32.3, 0.8, layer=pcbnew.B_SilkS)
 
 # references: keep them on the small parts, hide where a label already says what it is
 for fp in board.GetFootprints():
-    if fp.GetReference() in ("U1", "U2", "U3", "U4", "J3", "J4", "J5", "J6", "J7", "J8", "JP3", "JP4", "JP5", "JP6", "R1", "R2", "C9", "C10", "L1", "R4",
+    if fp.GetReference() in ("U1", "U2", "U3", "U4", "J3", "J4", "J13", "J5", "J6", "J7", "J8", "JP3", "JP4", "JP5", "JP6", "R1", "R2", "C9", "C10", "L1", "R4",
                               "C5", "C6", "C7", "C8", "D1"):
         fp.Reference().SetVisible(False)
 
@@ -409,6 +417,8 @@ def keepout(x0, y0, x1, y1, layers, vias=True):
 # layer under the antenna line solid ground.
 keepout(NEO[0] - 4.9, NEO[1] - 8.0, NEO[0] + 4.9, NEO[1] + 8.0, [pcbnew.F_Cu])
 keepout(-27.6, RFY - 3.6, NEO[0] - 4.9, RFY + 3.6, [pcbnew.B_Cu], vias=False)
+# the autorouter doesn't keep the board-edge clearance on its own: no tracks along the long right edge
+keepout(40.2, 13.0, 40.7, 45.7, [pcbnew.F_Cu, pcbnew.B_Cu])
 
 out = sys.argv[1] if len(sys.argv) > 1 else "sqm-shield.kicad_pcb"
 board.Save(out)

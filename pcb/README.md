@@ -16,7 +16,8 @@ The case in `cad/` on this branch is built for that. v2's order files are in com
 
 **v3** (the files in `fab/` now) puts the headers and holes where the UNO Q has them, seen from
 above with its USB-C on the left: digital row along the top, power/analog along the bottom.
-The parts stay where they were; the Qwiic socket moved 6 mm and C3 sits by the 3.3 V pin.
+The parts stay where they were; the Qwiic socket moved 6 mm and C3 sits by the 3.3 V pin. v3
+also has a **second Qwiic socket, J13**, on the left edge (below).
 Header pins and holes are checked against the UNO R3 drawing (3V3, SCL, SDA, D0, D1, D2
 all land on the UNO Q's own pins). v3 plugs straight in; it needs its own case layout, not made
 yet.
@@ -74,12 +75,12 @@ reaches the right UNO Q pin.
 | **NEO-M8N GPS** | the u-blox module itself, soldered flat, with an edge-launch **SMA** antenna jack | TXD to D0, RXD to D1, TIMEPULSE (PPS) to D2 |
 | **BMP581 pressure sensor** | the Bosch chip (successor to the BMP388; the pads also take a BMP388 or BMP390) | I2C 0x47, INT to D5 (jumper) |
 | **MLX90614ESF-BAA** IR cloud sensor | TO-39, soldered through the board, needs its own opening in the lid | I2C (SMBus) 0x5A |
-| **Accelerometer / IMU (optional)** | sockets and holes for the Adafruit **LSM9DS1** (3387), a **Qwiic / STEMMA QT** socket, and 0.1" I2C pads | I2C; LSM9DS1 INT1 to D4 (jumper) |
+| **Accelerometer / IMU (optional)** | sockets and holes for the Adafruit **LSM9DS1** (3387), two **Qwiic / STEMMA QT** sockets (v3), and 0.1" I2C pads | I2C; LSM9DS1 INT1 to D4 (jumper) |
 
 The Modulino Thermo stays on the UNO Q's own Qwiic connector, as now.
 
 JLCPCB solders the TSL2591, NEO-M8N, BMP581, the UNO Q header pins, the SMA jack, the Qwiic
-socket and all the small parts. You solder the MLX90614 and, if you want them, the LSM9DS1
+sockets and all the small parts. You solder the MLX90614 and, if you want them, the LSM9DS1
 sockets and a backup-cell lead.
 
 Everything runs from the UNO Q's 3.3 V pin and shares the header I2C bus (the SDA / SCL pins
@@ -126,7 +127,13 @@ changing for it.
   I2C mode. It runs from 3.3 V on VIN. The newer black STEMMA QT LSM9DS1 (4634) has a different
   footprint: use the Qwiic socket for that one.
 - **Any Qwiic / STEMMA QT breakout** (Adafruit LIS3DH, LIS2DH12, ADXL343, MMA8451, SparkFun
-  Qwiic boards...): plug a Qwiic cable into J4 at the right edge.
+  Qwiic boards...): plug a Qwiic cable into J4 at the right edge or, on v3, J13 at the left edge.
+  The two sockets are wired in parallel (3.3 V, GND, SDA, SCL), so the board can sit in the
+  middle of a Qwiic chain: the UNO Q (or the Modulino) on one, another Qwiic board on the other.
+  J13 sits under the LSM9DS1 module, which stands 8.5 mm up on its sockets, so its plug goes in
+  from the side with the module fitted. (The right edge has no room for a second socket: the
+  UNO's mounting hole is above J4 and the MLX90614 below it.) Every Qwiic board on the chain
+  shares the bus, so check its address doesn't clash with 0x29, 0x47, 0x5A, 0x6B or 0x1E.
 - **Anything else on I2C:** the 4 pads at J3 (3V3, GND, SDA, SCL).
 
 ## Why chips, not modules
@@ -165,8 +172,8 @@ Files are in `fab/`:
    (C98072). The SMA jack's legs are soldered on both sides of the board, so JLCPCB's review may
    ask for its hand-soldering option at a small extra cost.
 5. In the placement preview, check each chip's pin-1 dot sits on the board's pin-1 mark (U1
-   TSL2591, U2 BMP581, U4 NEO-M8N, D1 BAT54C), and that the Qwiic socket's opening faces the
-   board's right edge. JLC's rotation convention differs for some packages; rotate in the preview
+   TSL2591, U2 BMP581, U4 NEO-M8N, D1 BAT54C), and that the Qwiic sockets' openings face the
+   board's edges (J4 the right edge, J13 the left). JLC's rotation convention differs for some packages; rotate in the preview
    if one is off.
 
 Parts placed by JLC:
@@ -180,7 +187,7 @@ Parts placed by JLC:
 | J10 | 1x6 male pin header, 2.54 mm, underside | C37208 |
 | J11 | 1x10 male pin header, 2.54 mm, underside | C57369 |
 | J5 | Samtec SMA-J-P-H-ST-EM1 edge-launch SMA jack | C5199907 |
-| J4 | JST SM04B-SRSS-TB (Qwiic) | C160404 |
+| J4, J13 | JST SM04B-SRSS-TB (Qwiic) | C160404 |
 | D1 | BAT54C | C37704 |
 | L1 | 27 nH 0603 | C98072 |
 | C9 | 47 pF 0603 C0G | C1671 |

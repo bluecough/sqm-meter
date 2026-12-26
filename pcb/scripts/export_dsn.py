@@ -7,6 +7,6 @@ b = pcbnew.LoadBoard(sys.argv[1])
 for fp in b.GetFootprints():
     for p in fp.Pads():
         n = p.GetNetname()
-        if n == "GND" and fp.GetReference() not in ("U2", "C7", "C8", "U4", "C5", "C6", "U3", "C4"):
+        if n == "GND" and fp.GetReference() not in ("U2", "C7", "C8", "U4", "C5", "C6", "U3", "C4", "J4", "J13"):
             p.SetNetCode(0)
 assert pcbnew.ExportSpecctraDSN(b, sys.argv[2])
