@@ -173,8 +173,11 @@ def mqtt_publish(host, port, topic, payload, user=None, password=None, client_id
 # ---------------------------------------------------------------- Pushover
 PUSHOVER_URL = "https://api.pushover.net/1/messages.json"
 
-def pushover_send(token, user, title, message, url=None, url_title=None, priority=0, timeout=10.0):
-    """Send one Pushover notification (https://pushover.net/api). Raises with Pushover's own error."""
+def pushover_send(token, user, title, message, url=None, url_title=None, priority=0, retry=300, expire=3600,
+                  timeout=10.0):
+    """Send one Pushover notification (https://pushover.net/api). Raises with Pushover's own error.
+    Priority 2 (emergency) repeats every `retry` s (at least 30) until acknowledged, for up to
+    `expire` s (at most 3 h)."""
     import urllib.error, urllib.parse, urllib.request
     if not token or not user:
         raise ValueError("Pushover needs both the application API token and your user key")
@@ -182,6 +185,8 @@ def pushover_send(token, user, title, message, url=None, url_title=None, priorit
             "priority": str(int(priority))}
     if url:
         form.update(url=url[:512], url_title=(url_title or "")[:100])
+    if int(priority) >= 2:
+        form.update(retry=str(max(30, min(10800, int(retry)))), expire=str(max(30, min(10800, int(expire)))))
     req = urllib.request.Request(PUSHOVER_URL, data=urllib.parse.urlencode(form).encode(),
                                  headers={"User-Agent": "sqm-meter"})
     try:

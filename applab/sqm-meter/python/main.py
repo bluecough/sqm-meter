@@ -51,7 +51,12 @@ calibration (zero point, offset, dark), keeps history, logs CSV, and serves:
   GET  /api/alert                 clear-sky alert: settings (no password), tonight's verdict, last sent
   POST /api/settings/alert        {"enabled", "mqtt", "host", "port", "user", "password", "topic",
                                    "format", "tls", "pushover", "po_token", "po_user", "po_priority",
+                                   "pri_clearing", "pri_clouding", "po_retry", "po_expire",
                                    "max_cloud", "min_hours", "after"}
+                                  priorities -2 lowest, -1 quiet, 0 normal, 1 high, 2 emergency (Pushover
+                                  repeats it every po_retry s until acknowledged, for up to po_expire s):
+                                  po_priority for the forecast alert and tests, pri_clearing / pri_clouding
+                                  for the cloud sensor's messages; MQTT JSON carries it as "priority"
   POST /api/alert/test            send a test message on each channel that's set up
   GET  /api/time                  clock status: GPS / NTP offsets, correction in use
   POST /api/time/ntp              {"server": "pool.ntp.org"}  set server ('' = off) and check now
@@ -1654,6 +1659,7 @@ ALERT_DEFAULTS = {"enabled": False,
                   "mqtt": True, "host": "", "port": 1883, "user": "", "password": "", "tls": False,
                   "topic": "sqm/alerts/clear-sky", "format": "json",
                   "pushover": False, "po_token": "", "po_user": "", "po_priority": 0,
+                  "pri_clearing": 0, "pri_clouding": 0, "po_retry": 300, "po_expire": 3600,
                   "max_cloud": 20, "min_hours": 2.0, "after": "15:00",
                   "sensor": False, "sensor_last_t": None,         # cloud-sensor "clearing" / "clouding over" messages
                   "sent_night": None, "sent_t": None, "last_error": None, "last_ok_t": None,
@@ -1842,14 +1848,15 @@ def alert_channels(c=None):
 
 def alert_send(v, test=False, msg=None):
     """Send on every channel that's switched on and set up. Returns {channel: None or error}.
-    msg: (title, text, kind) for a message that isn't the forecast alert."""
+    msg: (title, text, kind[, priority]) for a message that isn't the forecast alert."""
     c = alert_cfg()
     if msg:
-        title, text, kind = msg
+        title, text, kind = msg[:3]
         _, _, link = alert_text(None, True)
     else:
         title, text, link = alert_text(v, test)
         kind = "test" if test else "clear-sky"
+    prio = msg[3] if msg and len(msg) > 3 else c["po_priority"]
     res = {}
     for ch in alert_channels(c):
         try:
@@ -1857,7 +1864,7 @@ def alert_send(v, test=False, msg=None):
                 payload = (f"{title}: {text}" + (f" {link}" if link else "") if c["format"] == "text" else
                            json.dumps({"title": title, "message": text, "url": link,
                                        "url_title": "Astrospheric forecast", "source": "sqm-meter",
-                                       "kind": kind,
+                                       "kind": kind, "priority": prio, "priority_name": PRIORITY_NAMES.get(prio, "normal"),
                                        "night": None if test or msg else v.get("night"),
                                        "seeing": (v or {}).get("seeing"), "sky": (v or {}).get("sky"),
                                        "cloud_sensor": cloud_brief()}))
@@ -1866,11 +1873,14 @@ def alert_send(v, test=False, msg=None):
                                     client_id="sqm-meter-alert")
             else:
                 alerts.pushover_send(c["po_token"], c["po_user"], title, text, url=link,
-                                     url_title="Astrospheric forecast", priority=c["po_priority"])
+                                     url_title="Astrospheric forecast", priority=prio,
+                                     retry=c["po_retry"], expire=c["po_expire"])
             res[ch] = None
         except Exception as e:
             res[ch] = f"{type(e).__name__}: {e}"
     return res
+
+PRIORITY_NAMES = {-2: "lowest", -1: "quiet", 0: "normal", 1: "high", 2: "emergency"}
 
 def cloud_brief():
     """The cloud sensor in a few fields for MQTT, or None without one (takes the lock)."""
@@ -1916,7 +1926,7 @@ def cloud_alert(change):
         else:
             title = "Clouds coming in"
             text = f"The cloud sensor reads {cloud.WORDS.get(new, new)}{ts} after {dur} of clear sky."
-        res = alert_send(None, msg=(title, text, "cloud-sensor"))
+        res = alert_send(None, msg=(title, text, "cloud-sensor", c["pri_clearing" if clearing else "pri_clouding"]))
         errs = {k: e for k, e in res.items() if e}
         with lock:
             upd = {"sensor_last_t": round(now)} if len(errs) < len(res) else {}
@@ -1995,7 +2005,8 @@ def view_alert():
     now = wallclock()
     reached, start = alert_after_reached(now)
     out = {k: c[k] for k in ("enabled", "mqtt", "host", "port", "user", "tls", "topic", "format",
-                             "pushover", "po_user", "po_priority", "max_cloud",
+                             "pushover", "po_user", "po_priority", "pri_clearing", "pri_clouding",
+                             "po_retry", "po_expire", "max_cloud",
                              "min_hours", "after", "sensor", "sensor_last_t",
                              "sent_night", "sent_t", "last_error", "last_ok_t",
                              "checked_night", "checked_t", "checked_result")}
@@ -2017,11 +2028,24 @@ def act_alert_settings(body):
             c[k] = re.sub(r"\s", "", str(body[k]))[:60]
         if body.get("clear_" + k):
             c[k] = ""
-    if "po_priority" in body:
-        try:
-            c["po_priority"] = max(-2, min(1, int(body["po_priority"])))
-        except (TypeError, ValueError):
-            raise ValueError("Pushover priority must be -2 to 1")
+    for k in ("po_priority", "pri_clearing", "pri_clouding"):
+        if k in body:
+            try:
+                v = int(body[k])
+            except (TypeError, ValueError):
+                v = None
+            if v not in PRIORITY_NAMES:
+                raise ValueError("priority must be -2 (lowest) to 2 (emergency)")
+            c[k] = v
+    for k, lo, hi, what in (("po_retry", 30, 10800, "the time between repeats"), ("po_expire", 30, 10800, "how long it repeats")):
+        if k in body:
+            try:
+                v = int(float(body[k]))
+            except (TypeError, ValueError):
+                v = None
+            if v is None or not lo <= v <= hi:
+                raise ValueError(f"Emergency priority: {what} must be 30 seconds to 3 hours")
+            c[k] = v
     for k in ("host", "user", "topic"):
         if k in body:
             c[k] = str(body[k] or "").strip()[:200]
