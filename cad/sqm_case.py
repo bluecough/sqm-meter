@@ -7,13 +7,14 @@ the baffled field-of-view tube twists on. A vented, thermally separated pod hold
 Thermo.
 
 Parts (all print without supports in the orientation they are exported):
-  base.stl         - box, standoffs, USB-C window, SMA slot, Modulino pod, mounting ears
+  base.stl         - box, standoffs, USB-C window, SMA slot, Modulino pod, Synta finder foot
   thermo_panel.stl - louvered pod front panel the Modulino Thermo screws to
   lid.stl          - lid: tube bayonet, lens-chimney socket, MLX90614 opening, spacer pilots
   fov_tube.stl     - baffled tube + window seat (twists onto the lid)
   lens_chimney.stl - holds the 4 mm half-ball lens over the TSL2591 and carries the light to the lid
   lens_chimney_test.stl - three chimneys, lens 0.8 / 1.0 / 1.2 mm above the die (1 / 2 / 3 ribs)
   shield_spacer.stl - 4 spacers between the daughter board and the lid
+  synta_foot_test.stl - a short copy of the finder foot, to try in your telescope's shoe first
 
 Units: mm.  Requires:  pip install manifold3d trimesh numpy
 Run:     python3 sqm_case.py   (writes STLs next to this script)
@@ -109,7 +110,17 @@ MLX_WASHER_T = 0.6
 # Lid screw lugs, inside the corners. Each starts above the boards on a 45-degree
 # corbel growing out of the two corner walls, so it prints without supports.
 CORNER_R = 5.0            # outer corner radius of the box and lid (inner = CORNER_R - W)
-EAR_X = (IX * 0.28,)       # mounting tabs on the +/-Y walls (the pair nearer the pod was removed)
+# Synta / Vixen finder foot on the -Y wall, printed with the base. It slides along the meter's
+# view direction (+Z) into a telescope's finder shoe, so the sky sensor and the cloud sensor
+# look along the telescope; the shoe's own thumbscrew holds it. The tilt mount (mount.py) takes
+# the same foot, so no screws or tabs are needed for either. Shoes vary (Vixen ~31 mm, Synta
+# 32-34 mm across the bottom of the dovetail): MEASURE yours, or print synta_foot_test.stl first.
+FOOT_W     = 32.5         # wide face (the face that goes down into the shoe)
+FOOT_H     = 7.0          # dovetail height
+FOOT_ANG   = 60.0         # flank angle to the wide face
+FOOT_NECK_W, FOOT_NECK_H = 20.0, 4.0   # stem between the dovetail and the wall: clears the shoe's walls
+FOOT_XC    = None         # set below: centred on the wall
+FOOT_CH    = 0.8          # chamfer on both ends, for an easy start into the shoe
 LUG_R = 4.0               # lug radius
 LUG_IN = 3.2              # lug centre from each inner wall
 LUG_DEPTH = 13.0          # full-round lug height below the rim (pilot hole lives here)
@@ -268,6 +279,34 @@ def save(m, name):
     tm.export(os.path.join(OUT, name))
     return tm
 
+FOOT_XC = IX / 2
+FOOT_Z0, FOOT_Z1 = -F, IH - 0.5                   # bottom of the base to just under the lid
+FOOT_YN = -W - FOOT_NECK_H                        # dovetail's narrow face (box y)
+FOOT_YW = FOOT_YN - FOOT_H                        # its wide face
+
+def foot_section(clr=0.0, shrink=0.0):
+    """Dovetail cross-section (x, y) in the box frame, grown by clr on the flanks and the wide face."""
+    run = FOOT_H / math.tan(math.radians(FOOT_ANG))
+    hw = FOOT_W / 2 + clr / math.sin(math.radians(FOOT_ANG)) - shrink
+    yw, yn = FOOT_YW - clr + shrink, FOOT_YN
+    hn = hw - run * (yn - yw) / FOOT_H
+    return CrossSection([(FOOT_XC - hw, yw), (FOOT_XC + hw, yw), (FOOT_XC + hn, yn), (FOOT_XC - hn, yn)])
+
+def make_foot():
+    z0, z1, c = FOOT_Z0, FOOT_Z1, FOOT_CH
+    ext = lambda cs, za, zb: Manifold.extrude(cs, zb - za).translate([0, 0, za])
+    dove = Manifold.batch_hull([ext(foot_section(shrink=c), z0, z0 + 0.01), ext(foot_section(), z0 + c, z1 - c),
+                                ext(foot_section(shrink=c), z1 - 0.01, z1)])
+    neck = box(FOOT_XC - FOOT_NECK_W / 2, FOOT_YN - 0.5, z0, FOOT_XC + FOOT_NECK_W / 2, -W + 0.5, z1)
+    return dove + neck
+
+def make_foot_test(length=15.0):
+    """The foot's bottom `length` mm on a strip of wall, printed standing like the base: slide it
+    into the shoe (chamfered end first) to check the fit before printing the base."""
+    cap = box(FOOT_XC - FOOT_W, FOOT_YW - 1, FOOT_Z0, FOOT_XC + FOOT_W, 1, FOOT_Z0 + length)
+    wall = box(FOOT_XC - FOOT_W / 2 - 6, -W, FOOT_Z0, FOOT_XC + FOOT_W / 2 + 6, 0, FOOT_Z0 + length)
+    return ((make_foot() ^ cap) + wall).translate([-FOOT_XC, 0, -FOOT_Z0])
+
 LUGS = [(LUG_IN, LUG_IN), (IX - LUG_IN, LUG_IN), (LUG_IN, IY - LUG_IN), (IX - LUG_IN, IY - LUG_IN)]
 LUG_CORNERS = [(0.0, 0.0), (IX, 0.0), (0.0, IY), (IX, IY)]
 TUBE_C = sh(*SH_TSL)                              # tube axis = TSL2591 position
@@ -294,21 +333,7 @@ PANEL_SCREWS = [(POD_X0 + POD_BACK / 2, IY / 2 + s * 20.0) for s in (-1, 1)]
 
 # ---------------------------------------------------------------- base
 def make_base():
-    shell = rbox(-W, -W, -F, IX + W, IY + W, IH, CORNER_R)
-    ears = []
-    def ear(xc, y_wall, out):
-        """Mounting tab: 14 mm wide, 11 mm long, round end, 0.8 mm chamfered top edge."""
-        r, t, ch = 7.0, 3.5, 0.8
-        yc = y_wall + out * (11.0 - r)                  # centre of the round end
-        y0, y1 = sorted((y_wall, y_wall + out * 0.01))
-        return Manifold.batch_hull([
-            box(xc - r, y0, -F, xc + r, y1, -F + t),       # full width against the wall
-            cyl(xc, yc, -F, -F + t - ch, r),               # round end
-            cyl(xc, yc, -F + t - ch, -F + t, r, r - ch)])  # chamfered top edge
-    for xc in EAR_X:
-        ears.append(ear(xc, -W + 0.01, -1))
-        ears.append(ear(xc, IY + W - 0.01, +1))
-    shell = shell + union(ears)
+    shell = rbox(-W, -W, -F, IX + W, IY + W, IH, CORNER_R) + make_foot()
 
     # Modulino pod: back wall + side walls standing on the bed; open front,
     # top (both covered by the L-shaped panel) and bottom. Joined to the box
@@ -327,8 +352,6 @@ def make_base():
     shell = shell + pod
 
     cut = [rbox(0, 0, 0, IX, IY, IH + 1, (CORNER_R - W))]             # cavity (corners follow the outside)
-    for xc in EAR_X:                          # ear holes
-        cut += [cyl(xc, -W - 5.5, -F - 1, 5, 2.25), cyl(xc, IY + W + 5.5, -F - 1, 5, 2.25)]
     # USB-C window
     zc = STANDOFF_H + USBC_ZC
     cut.append(box(-W - 1, BY + USBC_YC - USBC_WIN_W / 2, zc - USBC_WIN_H / 2,
@@ -763,6 +786,7 @@ if __name__ == "__main__":
     save(make_chimney(), "lens_chimney.stl")
     save(make_chimney_test(), "lens_chimney_test.stl")
     save(make_spacer(), "shield_spacer.stl")
+    save(make_foot_test(), "synta_foot_test.stl")
     save(ring_part(CH_RO + 0.25, CH_COLLAR_R - 0.3, CH_RING_T), "chimney_ring_TPU.stl")
     save(ring_part(MLX_CAP_D / 2 + 0.2, MLX_FLANGE_D / 2 + 1.5, MLX_WASHER_T), "mlx_washer_TPU.stl")
     plug = make_sma_plug().rotate([0, -90, 0])
@@ -772,7 +796,8 @@ if __name__ == "__main__":
     save(panel.translate([0, 0, -panel.bounding_box()[2]]), "thermo_panel.stl")
     r_top, z0, zf = tube_geometry()
     print(f"inner box {IX:.1f} x {IY:.1f} x {IH:.1f} mm")
-    print(f"outer (excl. pod/lugs/ears) {IX+2*W:.1f} x {IY+2*W:.1f} x {IH+F+LID_T:.1f} mm")
+    print(f"outer (excl. pod and finder foot) {IX+2*W:.1f} x {IY+2*W:.1f} x {IH+F+LID_T:.1f} mm; "
+          f"foot {FOOT_W} mm wide, {FOOT_Z1 - FOOT_Z0:.1f} mm long, stands {FOOT_NECK_H + FOOT_H:.0f} mm off the -Y wall")
     print(f"field stop radius {r_top:.2f} mm -> FOV {FOV_DEG:.0f} deg, "
           f"full vignetting at {2*math.degrees(math.atan((r_top+LENS_D/2)/L_OPT)):.1f} deg; "
           f"tube stop {zf:.1f} mm above its flange")

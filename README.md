@@ -63,7 +63,8 @@ docs/
 | `window_gasket_TPU.stl` | TPU (AMS) | Flat, bead up, 0.1 mm layers, 100 % infill |
 | `tube_boot_TPU.stl` | TPU (AMS) | Rain boot over the tube's twist-lock. As exported (skirt rim on the bed), no supports, 0.16 mm layers, 3 walls |
 | `usb_boot_TPU.stl` | TPU (AMS) | Rain boot for the USB-C window. As exported (snout tip on the bed), no supports, 0.16 mm layers, 3 walls, 100 % infill |
-| `mount_tilt_clamp.stl` | ASA or PETG | Optional tilt mount. As exported (pad face down, clamp up), no supports, 4 walls, 40 % infill |
+| `synta_foot_test.stl` | PETG | Optional: the first 15 mm of the base's finder foot, to try in your telescope's finder shoe before printing the base. As exported, no supports |
+| `mount_tilt_clamp.stl` | PETG (or ASA) | Optional tilt mount, no screws. As exported (lip slot on the bed), no supports, 4 walls, 40 % infill |
 
 The STLs are generated, not hand-edited. To change a dimension, edit the parameters at the
 top of `cad/sqm_case.py` and push; the **Build STLs** workflow regenerates `stl/` (also
@@ -131,8 +132,8 @@ run down the wall) to the GPS antenna.
    base: the jack drops into the slot in the USB-C wall with the plug filling it. Screw the lid
    down (M3 × 12–16 mm, the lid is 5 mm thick now).
 7. **Antenna.** Outside, screw the patch cable onto the jack (about 6 mm of thread shows past
-   the wall), finger-tight plus an eighth of a turn. Tie the cable to the mounting ear below so
-   its weight doesn't hang on the jack, and wrap the joint in self-amalgamating tape if it's
+   the wall), finger-tight plus an eighth of a turn. Tie the cable round the finder foot's stem
+   (on the long wall beside it) so its weight doesn't hang on the jack, and wrap the joint in self-amalgamating tape if it's
    outdoors. Unscrew the cable before you lift the lid.
 
 The tube fits as before:
@@ -212,26 +213,54 @@ needs to stick out of the wall at least 10 mm, which most cables do.
 
 It keeps rain out; it isn't made to be submerged.
 
-## Tilt mount (optional)
+## On a telescope: the finder foot
 
-`mount_tilt_clamp.stl` bolts to the base's two mounting tabs, tilts the meter **10°**, and
-clamps onto a **vertical sheet-metal lip about 2 mm thick** (it needs at least 18 mm of lip).
-The meter's long side runs along the lip, with the lip under its centre of mass. The sky
-sensor leans 10° toward the pod side (the pod side sits low); turn the mount round on the lip to
-point it the other way, or set `LEAN = "usb"` in `cad/mount.py` for the mirror image.
+The base has a **Synta / Vixen-style finder foot** on its long -Y wall, printed with it, so the
+meter slides straight into a telescope's finder shoe, the same way a finder or red-dot does. The
+foot runs along the meter's view direction, so the sky sensor and the cloud sensor look along
+the telescope; the shoe's own thumbscrew holds it, and the meter needs no screws or brackets.
 
-Hardware: 2× M4 × 16 bolts, washers and nuts (tabs to mount), 2× M4 × 12–16 bolts or thumb
-screws and 2× M4 nuts (clamp).
+1. Loosen the shoe's thumbscrew, slide the foot in (either end first: both ends are chamfered)
+   with the meter's tube pointing the same way as the telescope, and tighten the thumbscrew.
+2. On the web page, point the telescope straight up and press **Set zenith** on the Telescope
+   motion card, so its altitude is the telescope's (see the main README).
 
-1. Drop an M4 nut into each of the two slots in the clamp jaw (open at the jaw's lower edge)
-   and start the clamp screws from the outside so they just reach the slot.
-2. Set the meter on the pad and bolt it down through the two tabs, nuts underneath.
-3. Slide the slot down over the lip until the lip touches the top of the slot, then tighten
-   the two clamp screws onto the metal (a washer or a dab of rubber under each tip spares the
-   paint).
+Shoes vary: Vixen-style ones take about 31 mm across the bottom of the dovetail, Synta / Sky-Watcher
+ones 32–34 mm. The foot is 32.5 mm wide with 60° flanks and 7 mm tall, on a 4 mm stem that keeps
+the shoe's walls off the box. Print `synta_foot_test.stl` and try it in your shoe
+first; if it's tight or loose, change `FOOT_W` (and `FOOT_ANG` / `FOOT_H` if your shoe's flanks
+differ) at the top of `cad/sqm_case.py` and rebuild.
 
-Change `TILT_DEG`, `LEAN`, `LIP_T` and `LIP_DEPTH` at the top of `cad/mount.py` for a different angle,
-lip thickness or lip height, then run `python cad/mount.py`.
+On the telescope the MLX90614's 90° view takes in part of the tube and dew shield, which are
+warmer than the sky, so it reads cloudier than it is; the light sensor's 20° view clears the
+tube unless a dew shield reaches far past the meter. The MLX90614ESF-BCC (35° view) suits a
+telescope better.
+
+## Tilt mount (optional, no screws)
+
+`mount_tilt_clamp.stl` clips onto a **vertical sheet-metal lip about 2 mm thick** (it needs at
+least 18 mm of lip) and takes the meter by the same finder foot, tilted **10°** from vertical, with
+the sky sensor leaning away from the lip. There are no screws:
+
+![Meter on the tilt mount](docs/images/case_tilt_mount.png)
+
+- **Lip:** the slot's outer jaw is a 3 mm spring with a ridge near its lower edge that squeezes
+  the metal (about 60–80 N in PETG, so it won't shake loose; the lip's faces lock it against
+  tipping).
+- **Meter:** the foot drops into a dovetail channel from above and stands on the channel's
+  floor; gravity keeps it seated, and a springy tongue in the channel's back snaps over the
+  foot's top end so a bump or gust can't lift it out.
+
+1. Push the slot down over the lip until the lip's edge touches the top of the slot. Start it
+   at one end and rock it on if it's tight.
+2. Lower the meter's foot into the channel, wide face toward the back, and push down until the
+   tongue clicks over the top of the foot.
+3. To take the meter off, press the tongue's tab outward (away from the meter) and lift.
+
+The meter's long side runs along the lip and its centre of mass sits about 50 mm out from the
+lip. Change `TILT_DEG`, `LEAN` (`"away"` or `"toward"` the lip), `LIP_T`, `LIP_GRIP` (the jaw's
+squeeze) and `LIP_DEPTH` at the top of `cad/mount.py` for a different angle, lip thickness or
+height, then run `python cad/mount.py`. Print it in PETG or ASA: PLA springs creep in the sun.
 
 ## Daughter board
 
