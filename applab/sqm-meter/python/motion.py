@@ -43,6 +43,8 @@ ZENITH_MIN_ALT = 75.0      # the meter counts as looking at the zenith above thi
 MAG_SAMPLES = 40
 MAG_MIN_SEP = 8.0          # degrees between kept compass samples
 SIDEREAL_ARCSEC_S = 15.04
+TRACK_STEP_S = 15          # pointing kept for the 3D view: one point every 15 s ...
+TRACK_KEEP = 120           # ... for the last 30 minutes
 
 # magnetometer -> accelerometer axis mappings: (swap x/y, sign x, sign y, sign z); rotations only
 MAPS = [(sw, sx, sy, sz) for sw in (False, True) for sx in (1, -1) for sy in (1, -1) for sz in (1, -1)
@@ -208,6 +210,7 @@ class Motion:
         self.mag_try = 0
         self.accs = {}                     # unix minute -> sums for the log row
         self.cur = {}
+        self.track = deque(maxlen=TRACK_KEEP)  # (t, alt, az or None) for the 3D view
 
     # ------------------------------------------------------------ geometry
     @staticmethod
@@ -373,8 +376,12 @@ class Motion:
         self.cur = {"t": now, "alt": alt, "az": az, "az_true": az_true, "vib": vib, "peak": d["peak"],
                     "rate": rate if gyro else None, "tilt_rate": tilt_rate, "freq": freq,
                     "strength": strength, "dip": dip, "still_thr": still_thr, "bump_thr": bump_thr,
-                    "gyro": gyro, "has_mag": d["m"] is not None, "u": u}
+                    "gyro": gyro, "has_mag": d["m"] is not None, "u": u, "m": d["m"]}
         self.prev_az = az_true if az_true is not None else az
+        azv = az_true if az_true is not None else az
+        if not self.track or now - self.track[-1][0] >= TRACK_STEP_S or \
+                (moving and now - self.track[-1][0] >= 3):     # denser while slewing
+            self.track.append((now, round(alt, 2), round(azv, 1) if azv is not None else None))
         # per-minute log sums
         m = int(now // 60)
         acc = self.accs.setdefault(m, {"alt": 0.0, "n": 0, "ae": 0.0, "an": 0.0, "na": 0, "vib": 0.0,
@@ -432,7 +439,7 @@ class Motion:
         return {"alt_deg": round(c["alt"], 1), "zenith": c["alt"] >= ZENITH_MIN_ALT,
                 "moving": self.state in ("slewing",)}
 
-    def view(self, now, cfg, site=None, lst_deg=None):
+    def view(self, now, cfg, site=None, lst_deg=None, track=False):
         c = self.cur
         if not c:
             return {"available": False}
@@ -477,7 +484,72 @@ class Motion:
         settles = [e["settle_s"] for e in evs if e.get("settled") and e.get("settle_s") is not None]
         out["settle_median_s"] = round(statistics.median(settles), 1) if settles else None
         out["bumps_1h"] = sum(1 for e in evs if e["kind"] == "bump" and now - e["t"] < 3600)
+        out["can_undo"] = bool(cfg.get("undo"))
+        out["can_correct_az"] = c["az"] is not None
+        if track:
+            out["track"] = [[round(t), a, z] for t, a, z in self.track]
         return out
+
+    # ------------------------------------------------------------ corrections
+    def correct(self, cfg, alt=None, az=None):
+        """The telescope really points at alt / az (either may be None) now: return the settings
+        changes ({"axis": [...], "az_offset": ...}) that make the readings say so.
+
+        Altitude: tilt the pointing axis towards (or away from) straight up, in the plane that holds
+        the axis and the up direction, by the error. That keeps the axis a real direction on the
+        meter, so the fix holds at other altitudes too (an offset added to the altitude wouldn't:
+        it would go past 90 at the zenith). Azimuth: the alignment offset, as Align does."""
+        c = self.cur
+        if not c or c.get("u") is None:
+            raise ValueError("no accelerometer reading yet")
+        u, p, out = c["u"], self.axis(cfg), {}
+        cfg = dict(cfg or {})
+        if alt is not None:
+            if not -30.0 <= alt <= 90.0:
+                raise ValueError("altitude goes from -30 to 90 degrees")
+            if alt >= 89.95:
+                p2 = tuple(u)
+            else:
+                k = _cross(p, u)
+                sk = math.sqrt(_dot(k, k))
+                if sk < math.sin(2 * DEG):
+                    raise ValueError("the meter reads straight up, so there's no telling which way it is off: "
+                                     "point the telescope lower and correct there, or use Set zenith")
+                k = tuple(x / sk for x in k)
+                th = (alt - math.degrees(math.asin(max(-1.0, min(1.0, _dot(u, p)))))) * DEG
+                kp = _cross(k, p)                      # Rodrigues; k is at right angles to p
+                p2 = _norm(tuple(p[i] * math.cos(th) + kp[i] * math.sin(th) for i in range(3)))
+            out["axis"] = [round(x, 5) for x in p2]
+            cfg["axis"] = out["axis"]
+        if az is not None:
+            azm, _, _ = self.azimuth(u, c.get("m"), cfg)
+            if azm is None:
+                raise ValueError("no compass azimuth to correct: it needs the LSM9DS1's compass, done learning, "
+                                 "and the telescope pointing lower than 85 degrees")
+            out["az_offset"] = round(((az % 360.0) - azm + 180.0) % 360.0 - 180.0, 2)
+        elif "axis" in out and cfg.get("az_offset") is not None and c.get("az_true") is not None:
+            azm, _, _ = self.azimuth(u, c.get("m"), cfg)   # a new axis moves the azimuth a little: keep it
+            if azm is not None:
+                out["az_offset"] = round((c["az_true"] - azm + 180.0) % 360.0 - 180.0, 2)
+        return out
+
+    def recalibrated(self, cfg):
+        """After the axis or the alignment changed: redo the current reading, forget the drift fit
+        and the track (they were measured the old way)."""
+        c = self.cur
+        self.alt_hist.clear()
+        self.track.clear()
+        if not c or c.get("u") is None:
+            return
+        u, p = c["u"], self.axis(cfg)
+        c["alt"] = math.degrees(math.asin(max(-1.0, min(1.0, _dot(u, p)))))
+        az, strength, dip = self.azimuth(u, c.get("m"), cfg)
+        c["az"] = az
+        c["az_true"] = (az + cfg["az_offset"]) % 360.0 if az is not None and cfg.get("az_offset") is not None else None
+        self.prev_alt = c["alt"]
+        self.prev_az = c["az_true"] if c["az_true"] is not None else az
+        azv = self.prev_az
+        self.track.append((c["t"], round(c["alt"], 2), round(azv, 1) if azv is not None else None))
 
     def reset_compass(self):
         self.mag_samples.clear()

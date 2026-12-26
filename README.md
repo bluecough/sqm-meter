@@ -290,6 +290,29 @@ Sky readings taken while the meter points lower than 75° or slews are flagged o
 brightness card and in Siri's sentence, and left out of the night statistics, the clear-sky
 reference and the Bortle estimate, since those assume a zenith reading.
 
+**3D view.** The card spans the whole row, with a 3D model of the mount beside the readings,
+like the 3D view in Astro-Physics' APCC. It shows a German equatorial mount on a pier: the polar
+axis aimed at the pole, the declination axis, the counterweight and the telescope, moving with
+the telescope, along with the horizon, the meridian, the celestial equator, the pole, the zenith
+zone where sky readings count, and a trail of where it has pointed over the last 30 minutes.
+Below the view it gives the hour angle, the declination, and which side of the pier the telescope is on.
+Drag to turn the view (double-click or **Reset** to go back); **Side** and **Above** jump to
+those views; **Alt-az** swaps in a fork mount on a tripod (each browser remembers the choice).
+The model assumes the counterweight hangs below the axis, as it does after a GoTo; after
+tracking past the meridian, before the mount flips, press **Flip side**. Without an azimuth
+(the compass still learning, or an accelerometer with no compass) it shows the altitude as a
+ring on the sky.
+
+**Correcting the pointing.** If the view is wrong, press **Correct the pointing…** while the
+telescope is still. A dashed telescope appears: drag it (or tap the sky) to where the telescope
+really points, use the altitude and azimuth sliders, or switch to **RA / Dec from the mount**
+and type what SynScan, N.I.N.A. or the hand controller says (it works that out to altitude and
+azimuth from the GPS position and the clock). **Apply correction** sends only what you changed:
+the altitude is put right by tilting the pointing axis (so it stays right at other altitudes,
+unlike an offset), the azimuth by the compass alignment, the same as Align. More than about
+10° out, use Set zenith instead. **Undo last change** puts back the axis and alignment from
+before the last correction, Set zenith or Align.
+
 **Pointing axis.** On the daughter board the LSM9DS1 lies flat, so its +Z axis is the meter's
 view. If the meter rides on the telescope at an angle, or the accelerometer is a Qwiic board in
 any orientation, point the telescope straight up and press **Set zenith** (under *Pointing axis

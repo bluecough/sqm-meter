@@ -24,6 +24,9 @@ calibration (zero point, offset, dark), keeps history, logs CSV, and serves:
   POST /api/motion/zenith         {}  the telescope (or meter) points straight up now: use this as the axis
   POST /api/motion/zenith/reset   back to the board's own +Z axis
   POST /api/motion/align          {"az": 182.5}  true azimuth the telescope points at now; {"clear": true} to drop
+  POST /api/motion/correct        {"alt": 41.2, "az": 182.5}  where the telescope really points now (either one);
+                                  tilts the pointing axis and / or sets the azimuth alignment. {"undo": true}
+                                  puts back the axis and alignment from before the last zenith / align / correct
   POST /api/motion/compass/reset  forget the learned compass and start again
   GET  /api/hardware              which sensors the sketch found, and where
   GET  /csv                       tonight's log (one CSV per night, one row per minute)
@@ -762,10 +765,10 @@ def view_cloud():
     e = env if env.get("ok") else {}
     return CLOUD.view(cloud_cfg(), wallclock(), rh=e.get("rh"))
 
-def view_motion():
+def view_motion(track=False):
     site = current_site()
     now = wallclock()
-    v = MOTION.view(now, motion_cfg(), site=site, lst_deg=lst_deg(site[1], now) if site else None)
+    v = MOTION.view(now, motion_cfg(), site=site, lst_deg=lst_deg(site[1], now) if site else None, track=track)
     return v
 
 def view_hardware():
@@ -1523,22 +1526,64 @@ def act_motion_zenith(_):
         raise ValueError("no accelerometer reading yet")
     if MOTION.state not in ("still", "vibrating"):
         raise ValueError("wait until the telescope is still, then try again")
-    m = dict(settings.get("motion") or {})
+    m = motion_keep_undo()
     m["axis"] = [round(x, 5) for x in v["u"]]
     m.pop("az_offset", None)                         # an azimuth alignment was for the old axis
-    settings["motion"] = m
-    save_settings()
+    motion_save(m)
     return {"axis": m["axis"]}
 
-def act_motion_zenith_reset(_):
+def motion_keep_undo():
+    """settings["motion"], copied, with the axis and alignment saved for Undo."""
     m = dict(settings.get("motion") or {})
-    m.pop("axis", None); m.pop("az_offset", None)
+    m["undo"] = {"axis": m.get("axis"), "az_offset": m.get("az_offset")}
+    return m
+
+def motion_save(m):
     settings["motion"] = m
     save_settings()
+    MOTION.recalibrated(motion_cfg())
+
+def act_motion_zenith_reset(_):
+    m = motion_keep_undo()
+    m.pop("axis", None); m.pop("az_offset", None)
+    motion_save(m)
     return {"axis": [0, 0, 1]}
 
+def act_motion_correct(body):
+    if body.get("undo"):
+        m = dict(settings.get("motion") or {})
+        u = m.pop("undo", None)
+        if not u:
+            raise ValueError("nothing to undo")
+        for k in ("axis", "az_offset"):
+            if u.get(k) is None:
+                m.pop(k, None)
+            else:
+                m[k] = u[k]
+        motion_save(m)
+        return {"axis": m.get("axis"), "az_offset": m.get("az_offset")}
+    vals = {}
+    for k, lo, hi in (("alt", -30.0, 90.0), ("az", -360.0, 720.0)):
+        if body.get(k) is not None:
+            try:
+                vals[k] = float(body[k])
+            except (TypeError, ValueError):
+                raise ValueError(f"{k} must be a number of degrees")
+            if not (math.isfinite(vals[k]) and lo <= vals[k] <= hi):
+                raise ValueError(f"{k} is out of range")
+    if not vals:
+        raise ValueError("give the altitude, the azimuth or both, in degrees")
+    if MOTION.state not in ("still", "vibrating"):
+        raise ValueError("wait until the telescope is still, then correct it")
+    ch = MOTION.correct(motion_cfg(), vals.get("alt"), vals.get("az"))
+    m = motion_keep_undo()
+    m.update(ch)
+    motion_save(m)
+    return {**ch, "alt_deg": round(MOTION.cur["alt"], 2),
+            "az_deg": round(MOTION.cur["az_true"], 1) if MOTION.cur.get("az_true") is not None else None}
+
 def act_motion_align(body):
-    m = dict(settings.get("motion") or {})
+    m = motion_keep_undo()
     if body.get("clear"):
         m.pop("az_offset", None)
     else:
@@ -1553,16 +1598,16 @@ def act_motion_align(body):
             raise ValueError("the compass has no azimuth yet: move the telescope between a few targets "
                              "so it can learn, and don't align near the zenith")
         m["az_offset"] = round((az - cur["az"] + 180.0) % 360.0 - 180.0, 2)
-    settings["motion"] = m
-    save_settings()
+    motion_save(m)
     return {"az_offset": m.get("az_offset")}
 
 def act_motion_compass_reset(_):
     m = dict(settings.get("motion") or {})
-    m.pop("compass", None); m.pop("az_offset", None)
+    m.pop("compass", None); m.pop("az_offset", None); m.pop("undo", None)
     settings["motion"] = m
     save_settings()
     MOTION.reset_compass()
+    MOTION.recalibrated(motion_cfg())
     return {"reset": True}
 
 def act_browser_time(body):
@@ -2009,6 +2054,7 @@ ACTIONS = {"/api/calibration/reference": act_reference,
            "/api/motion/zenith": act_motion_zenith,
            "/api/motion/zenith/reset": act_motion_zenith_reset,
            "/api/motion/align": act_motion_align,
+           "/api/motion/correct": act_motion_correct,
            "/api/motion/compass/reset": act_motion_compass_reset,
            "/api/settings/units": act_units,
            "/api/settings/mode": act_mode,
@@ -2116,7 +2162,7 @@ class Handler(BaseHTTPRequestHandler):
             if p == "/api/cloud":
                 return self._json(view_cloud())
             if p == "/api/motion":
-                return self._json(view_motion())
+                return self._json(view_motion(track=True))
             if p == "/api/hardware":
                 return self._json(view_hardware())
             if p == "/api/calibration":
