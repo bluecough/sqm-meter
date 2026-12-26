@@ -17,7 +17,7 @@ when the meter rides on it (slews, settle times, bumps, pointing). The daughter 
 two years of simulated readings at a sample location. Buttons that would change the board show a
 notice instead. (The page is served by GitHub Pages from [`docs/demo/`](docs/demo/).)
 
-![Render of the 3D-printed meter: PETG body, black FOV tube and window cap, orange TPU rain boots](docs/images/case_hero.png)
+![Render of the v2 case for the daughter board: PETG body, black FOV tube and window cap, orange TPU tube boot and SMA plug, the Synta finder foot on the side and the Modulino pod at the back](docs/images/case_hero.png)
 
 More renders of the enclosure CAD are in [`docs/images/`](docs/images/).
 
