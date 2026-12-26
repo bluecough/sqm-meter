@@ -42,7 +42,9 @@ IMPLEMENTED = {
 }
 # sensors that exist only when the hardware is fitted: NotImplemented until they report
 OPTIONAL = {
-    "pressure": "BMP388 station pressure at the meter, hPa (not reduced to sea level)",
+    "pressure": "BMP388 / BMP390 / BMP581 station pressure at the meter, hPa (not reduced to sea level)",
+    "skytemperature": "MLX90614 IR sky temperature, deg C, as measured (the web page also shows it corrected for air temperature)",
+    "cloudcover": "Cloud cover estimated from the MLX90614 corrected sky temperature, % (0 = clear, 100 = overcast)",
 }
 
 
@@ -94,11 +96,12 @@ class Device:
         if m == "connecting":
             return False
         if m == "description":
-            return "Sky quality meter (TSL2591), temperature/humidity (Modulino Thermo), optional pressure (BMP388) and NEO-7M GPS on an Arduino UNO Q"
+            return ("Sky quality meter (TSL2591), temperature/humidity (Modulino Thermo), GPS, and when fitted "
+                    "pressure (BMP388 / BMP390 / BMP581) and an MLX90614 IR cloud sensor, on an Arduino UNO Q")
         if m == "driverinfo":
             return "SQM Meter Alpaca device, Python on UNO Q Linux side"
         if m == "driverversion":
-            return "1.0"
+            return "1.1"
         if m == "interfaceversion":
             return 2
         if m == "name":
@@ -109,9 +112,9 @@ class Device:
             self._need_connected()
             vals = self.provider()
             out = []
-            for key, nm in (("dewpoint", "DewPoint"), ("humidity", "Humidity"), ("pressure", "Pressure"),
-                            ("skybrightness", "SkyBrightness"), ("skyquality", "SkyQuality"),
-                            ("temperature", "Temperature")):
+            for key, nm in (("cloudcover", "CloudCover"), ("dewpoint", "DewPoint"), ("humidity", "Humidity"),
+                            ("pressure", "Pressure"), ("skybrightness", "SkyBrightness"), ("skyquality", "SkyQuality"),
+                            ("skytemperature", "SkyTemperature"), ("temperature", "Temperature")):
                 v, _ = vals.get(key, (None, None))
                 if v is not None:
                     out.append({"Name": nm, "Value": v})

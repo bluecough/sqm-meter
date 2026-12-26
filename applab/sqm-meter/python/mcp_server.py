@@ -13,7 +13,8 @@ PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"]
 SERVER = {"name": "sqm-meter", "title": "SQM meter", "version": "1.0"}
 INSTRUCTIONS = (
     "Tools for a DIY sky quality meter (TSL2591 light sensor behind a 20-degree tube, Modulino "
-    "temperature/humidity, optional BMP388 pressure, NEO-7M GPS) on an Arduino UNO Q. Sky brightness "
+    "temperature/humidity, GPS, and when fitted a BMP388 / BMP390 / BMP581 barometer, an MLX90614 IR "
+    "cloud sensor and an accelerometer for telescope motion) on an Arduino UNO Q. Sky brightness "
     "is in mag/arcsec^2: larger is darker (about 22 is pristine, 18 is suburban/moonlit). Temperatures "
     "are in degrees C. Times are Unix seconds and UTC ISO strings. A 'night' runs from local noon to "
     "noon and is named by the date it starts. Start with get_current; use get_tonight for twilight "

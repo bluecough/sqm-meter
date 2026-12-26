@@ -8,6 +8,11 @@ The board serves a web UI with live readings, history and calibration, an **ASCO
 ObservingConditions** device (no Windows driver needed), and the raw GPS **NMEA stream over
 TCP**.
 
+Optional add-ons, found automatically by the sketch: a barometer (BMP388, BMP390 or BMP581), an
+**MLX90614 IR thermometer that detects cloud**, and an **accelerometer that follows the telescope**
+when the meter rides on it (slews, settle times, bumps, pointing). The daughter board on the
+`custom-board` branch carries all of them; see [Add-on sensors](#add-on-sensors-cloud-and-telescope-motion).
+
 **[Try the live demo](https://bluecough.github.io/sqm-meter/demo/)**: the real web UI running on
 two years of simulated readings at a sample location. Buttons that would change the board show a
 notice instead. (The page is served by GitHub Pages from [`docs/demo/`](docs/demo/).)
@@ -80,6 +85,8 @@ Measure your boards first and adjust: `USBC_YC`, `TSL_BW` / `TSL_BH` / `TSL_CHIP
 | TSL2591 light sensor breakout | sky brightness, behind the 20° FOV tube | [Amazon](https://www.amazon.com/dp/B0C1C55P57) |
 | Arduino Modulino Thermo | temperature and humidity, in the vented pod | |
 | BMP388 pressure sensor, STEMMA QT (optional) | station and sea-level pressure, in the pod beside the Modulino | [Adafruit 3966](https://www.adafruit.com/product/3966) |
+| MLX90614 IR thermometer, 3 V (optional) | cloud detection: on the daughter board, or a Qwiic breakout on the Modulino's chain | |
+| Accelerometer (optional) | telescope motion: Adafruit LSM9DS1 (3387) on the daughter board, or a Modulino Movement or Qwiic LIS3DH, LIS2DH12 or ADXL343 | |
 | NEO-7M GPS module | position and time, on Serial1 (D0/D1) | [Amazon](https://www.amazon.com/dp/B0GYPF89XL) |
 | Helix GNSS antenna, SMA | sits on the lid over the bulkhead | [Amazon](https://www.amazon.com/dp/B0FPKPBW7G) |
 | Window: 20 mm × 1 mm IR-cut filter glass (650 nm, AR coated) | protects the sensor and blocks near-infrared, like the filter in a commercial SQM | [Amazon](https://www.amazon.com/dp/B07P1BYM6W) |
@@ -209,6 +216,92 @@ column in the logs, Pressure in the ASCOM Alpaca
 ObservingConditions device (station pressure, as ASCOM specifies), and the barometer in Siri's
 weather sentence. Without one, ASCOM reports Pressure as not implemented, as before.
 
+## Add-on sensors: cloud and telescope motion
+
+The sketch looks for every sensor below on both I2C buses (the header SDA / SCL that the
+daughter board uses, and the UNO Q's Qwiic connector with the Modulino) at start-up, and again
+every minute for ones that are missing, so nothing needs configuring. The TSL2591 card on the
+web page lists what it found (hover for the addresses), and `/api/hardware` gives the details.
+
+| Sensor | Address | What it adds |
+|---|---|---|
+| BMP388 / BMP390 | 0x77 or 0x76 | pressure (as above) |
+| BMP581 / BMP585 | 0x47 or 0x46 | pressure; the daughter board's barometer |
+| MLX90614 | 0x5A | cloud sensor card, SkyTemperature and CloudCover in ASCOM, cloud messages |
+| LSM9DS1 | 0x6B and 0x1E | telescope motion card with gyro and compass |
+| LSM6DSOX (Arduino Modulino Movement) | 0x6A or 0x6B | telescope motion with gyro, no compass |
+| LIS3DH / LIS2DH12, ADXL343 | 0x18 / 0x19, 0x53 | telescope motion from the accelerometer alone (no azimuth) |
+
+The daughter board's NEO-M8N GPS speaks the same 9600-baud NMEA as the NEO-7M (with `GN`
+sentences for the combined GPS, GLONASS and Galileo fix), so nothing changes for it. The v2
+board connects by a 7-wire harness: see `pcb/README.md` on the `custom-board` branch. The
+header bus runs at 100 kHz because the MLX90614 can't go faster.
+
+### Cloud sensor (MLX90614)
+
+A clear sky is cold in the thermal infrared, often 20–40 °C below the air; cloud reads warm,
+close to its own temperature. The app corrects the raw sky reading for the air temperature the
+way the AAG CloudWatcher does (by default: corrected sky = measured sky − 0.33 × air temperature,
+using the Modulino's air temperature, or the sensor's own when there's no Modulino) and calls
+the sky **clear** below −5 °C, **partly cloudy** from −5 to 0 °C and **overcast** above, the
+CloudWatcher's defaults. A change has to last 2 minutes to count, and a reading that swings by
+more than 1.5 °C over 15 minutes is marked as cloud passing. Change the limits under *Clear and
+overcast limits* on the card after a few nights, or with
+`POST /api/settings/cloud {"clear": -8, "cloudy": -2}`; the correction factors K1–K7 can be set
+the same way.
+
+The sensor must see the sky directly: glass and acrylic are opaque at its wavelengths, so it
+looks through its own opening in the lid, not the meter's window. Dew or rain on its lens reads
+as cloud; the card says so when the air is nearly saturated. With a sensor fitted:
+
+- the **Cloud sensor** card shows the corrected and raw sky temperatures, the state and how long
+  it has held, a 6-hour sparkline and a rough cloud cover in %,
+- Siri's sky sentence says what the sensor sees (instead of guessing cloud from the sky
+  brightness), and `what=clouds` gives the details,
+- the Bortle estimate uses the minutes the sensor saw clear instead of the forecast, and
+  Trends gets each night's clear hours from the sensor,
+- ASCOM gets SkyTemperature (the measured sky, °C) and CloudCover (the estimate), so N.I.N.A.'s
+  safety monitor or weather panel can use them,
+- the clear-sky alert can message you when the sky clears or clouds over (below).
+
+### Telescope motion (accelerometer)
+
+Mounted on a telescope, the meter becomes a motion logger. Once a second the sketch sends the
+accelerometer's mean (gravity, so the tilt), its spread (vibration), the biggest jolt and, with
+the LSM9DS1, the turn rate and the magnetic field. The **Telescope motion** card shows:
+
+- **altitude** of the pointing axis, and **azimuth** once the compass has learned (below),
+  with RA / Dec when the azimuth is aligned,
+- the state: **still**, **slewing**, **settling** (after a slew or a knock, until the vibration
+  stays below the still level for 3 s), **vibrating** (wind) and **tracking** (a slow altitude
+  drift of 0.7–20″ a second while still),
+- each **slew** with its angle (from the gyro, or from the change in tilt without one), time,
+  top speed and **settle time**, and each **bump** (a jolt over 20 mg, or 8 × the sensor's
+  noise) with its settle time; the median settle time tells you how long to wait before
+  exposing,
+- the vibration level in mg and, when there is some, its frequency.
+
+Sky readings taken while the meter points lower than 75° or slews are flagged on the Sky
+brightness card and in Siri's sentence, and left out of the night statistics, the clear-sky
+reference and the Bortle estimate, since those assume a zenith reading.
+
+**Pointing axis.** On the daughter board the LSM9DS1 lies flat, so its +Z axis is the meter's
+view. If the meter rides on the telescope at an angle, or the accelerometer is a Qwiic board in
+any orientation, point the telescope straight up and press **Set zenith** (under *Pointing axis
+and compass*): from then on the altitude is the telescope's. **Use the board's own axis** undoes
+it.
+
+**Compass.** The LSM9DS1's magnetometer axes don't line up with its accelerometer's, and the
+steel in a mount shifts the field. The app keeps still readings at up to 40 orientations while
+the telescope moves between targets, fits the hard-iron offset once they cover enough of the
+sky, and picks the axis mapping that keeps the field's dip angle the same at every orientation
+(as it is for a fixed place). That takes 6 to 12 targets spread over 25° or more of altitude.
+The azimuth is then magnetic; point at a known object (or read your mount's azimuth), type
+its azimuth and press **Align** to turn it into true azimuth. Near the zenith there's no
+azimuth. Steel nearby bends the field differently at different pointings, so treat azimuth and
+RA / Dec as a guide to a few degrees, not as plate solving. **Forget the compass** starts the
+learning again (after moving the meter to another mount, say).
+
 ## Install (Arduino App Lab)
 
 1. App Lab → My Apps → Create new app → `sqm-meter` (this also generates `sketch/sketch.yaml`).
@@ -275,8 +368,8 @@ Show the label details again with `sudo sqm-wifi-setup.py --show`; see what it d
 
 | Port | What |
 |---|---|
-| 5001 | Web UI; `/api/current`, `/api/sqm`, `/api/tsl2591`, `/api/environment`, `/api/weather`, `/api/gps`, `/api/history?hours=6`, `/csv` (tonight's log), `/api/logs`, `/logs/<file>`, `/api/trends`, `/api/night` |
-| 11111 | ASCOM Alpaca ObservingConditions: SkyQuality, SkyBrightness, Temperature, Humidity, DewPoint, Pressure (with a BMP388); `GPS.Position` and `SQM.Reading` actions |
+| 5001 | Web UI; `/api/current`, `/api/sqm`, `/api/tsl2591`, `/api/environment`, `/api/weather`, `/api/gps`, `/api/cloud`, `/api/motion`, `/api/hardware`, `/api/history?hours=6`, `/csv` (tonight's log), `/api/logs`, `/logs/<file>`, `/api/trends`, `/api/night` |
+| 11111 | ASCOM Alpaca ObservingConditions: SkyQuality, SkyBrightness, Temperature, Humidity, DewPoint, Pressure (with a barometer), SkyTemperature and CloudCover (with an MLX90614); `GPS.Position` and `SQM.Reading` actions |
 | 32227/udp | Alpaca discovery |
 | 10110 | Raw NMEA over TCP (map to a virtual COM port for N.I.N.A. etc.) |
 
@@ -453,6 +546,8 @@ quality, Bortle class):
 | `…/api/say?what=dew` | "Humidity is 88 percent. The dew point is 34 degrees, 4 degrees below the air temperature of 38…" |
 | `…/api/say?what=gps` | "GPS has a 3D fix with 9 satellites, at 40.75 degrees north…" |
 | `…/api/say?what=time` | "The clock is correct, checked against GPS." |
+| `…/api/say?what=clouds` | "The cloud sensor reads the sky at -13 degrees after correction, so it's clear. It has been clear since 9:40 PM." (with an MLX90614) |
+| `…/api/say?what=scope` | "The telescope is still, pointing 52 degrees above the horizon at azimuth 141. It's tracking. The last slew settled in 4 seconds." (with an accelerometer) |
 | `…/api/say?what=tonight` | "Sunset is at 4:30 PM. Astronomical darkness runs from 6:09 PM to 5:37 AM. The Moon is 80 percent lit, sets at 3:17 AM…" |
 | `…/api/say` | all of sky, weather and GPS |
 
@@ -536,6 +631,12 @@ and, once a BMP388 is fitted, pressure (sea level when the GPS altitude is known
 pressure otherwise; inHg with °F, hPa with °C): every minute in the hour views, a daily low–high
 band with the mean in the month views. The first long view after installing
 reads every file once (up to a minute on the board for two years); after that it's cached.
+
+With add-on sensors the rows gain columns: `sky_temp_c` (corrected sky temperature), `ir_sky_c`
+and `ir_amb_c` (the MLX90614's raw sky and body temperatures) and `cloud` (clear, cloudy or
+overcast) from the cloud sensor; `imu_alt_deg`, `imu_az_deg` (once the compass has learned),
+`imu_vib_mg`, `imu_moving_s` (seconds of slewing in the minute) and `imu_bumps` from the
+accelerometer. Files from before get the new header the first time they're written to.
 
 Manage them in the **Log files** section of the web page:
 
@@ -697,7 +798,8 @@ for the location in use so you can check its cloud, seeing and transparency maps
   rough: treat them as a hint.
 - **Expected sky brightness and Bortle class**, from the meter's own readings. The board takes
   last night's astronomical darkness on the hours Open-Meteo says were clear (30% cloud or
-  less), and takes the Moon's light out of each minute with the Krisciunas & Schaefer moonlight
+  less; with a cloud sensor, the minutes it saw clear instead, and with an accelerometer only
+  the minutes the meter pointed at the zenith), and takes the Moon's light out of each minute with the Krisciunas & Schaefer moonlight
   model, from the Moon's height and how much of it was lit. Minutes when the Moon gave more
   than three quarters of the light are skipped, since the model is only good to about 20%. The
   median is your sky without the Moon, and its Bortle class. Tonight's Moon is then added back
@@ -710,6 +812,15 @@ for the location in use so you can check its cloud, seeing and transparency maps
 
 The card shows both lines under tonight's forecast, and **Send a test** includes them so you can
 see what tonight's alert would say.
+
+**Cloud sensor messages.** With an MLX90614 fitted, the card offers one more box: *Also send one
+when the cloud sensor sees the sky clear after cloud, or cloud over after clear*. During
+astronomical darkness the board then sends "Sky clearing" when the sensor turns clear after at
+least 20 minutes of cloud, and "Clouds coming in" when it turns cloudy or overcast after at
+least 20 minutes of clear sky, at most one message per half hour, on the same channels. MQTT
+messages carry `"kind": "cloud-sensor"` and a `cloud_sensor` object (state, corrected and raw
+sky temperature, estimated cover), so a home automation can tell them from the forecast alert
+(`"kind": "clear-sky"`).
 
 **MQTT.** Enter the broker's address, port (1883, or 8883 with TLS), username, password and a
 topic (`sqm/alerts/clear-sky` by default). The board publishes once at QoS 1, not retained. Use the broker's IP address if you can: the

@@ -1,10 +1,11 @@
 """Expected sky brightness, the Bortle class, and seeing in words, for the clear-sky alert.
 
 Bortle class: from the meter's own readings last night in astronomical darkness, on the hours
-Open-Meteo says were clear. Readings with the Moon up are corrected by taking the Moon's light
-out with the Krisciunas & Schaefer (1991) moonlight model, from the Moon's altitude and how much
-of it is lit; minutes when the Moon supplies most of the light are skipped, since the model is
-only good to about 20 %. The app keeps the last good estimate, so a cloudy night doesn't lose it.
+Open-Meteo says were clear (with an MLX90614, the minutes the cloud sensor saw clear instead).
+With an accelerometer, minutes when the meter was aimed off the zenith or moving are left out.
+Readings with the Moon up are corrected by taking the Moon's light out with the Krisciunas &
+Schaefer (1991) moonlight model, from the Moon's altitude and how much of it is lit; minutes when
+the Moon supplies most of the light are skipped, since the model is only good to about 20 %. The app keeps the last good estimate, so a cloudy night doesn't lose it.
 
 Tonight's expected brightness puts the Moon's light back on top, for tonight's Moon.
 
@@ -17,6 +18,8 @@ K_EXT = 0.20            # V-band extinction per airmass, typical for a low site
 MOON_SHARE_MAX = 0.75   # skip a minute when the Moon gives more than this share of the light
 MIN_MINUTES = 30        # clear dark minutes needed for an estimate
 CLEAR_MAX = 30          # % cloud an hour may have to count as clear
+ZENITH_MIN_ALT = 75.0   # with an accelerometer: skip minutes aimed lower than this (see trends.zenith_ok)
+MOVING_MAX_S = 10
 
 # Bortle class: lowest zenith brightness (mag/arcsec^2) for each class
 BORTLE = [(21.99, "1"), (21.89, "2"), (21.69, "3"), (20.49, "4"), (19.50, "5"),
@@ -81,12 +84,20 @@ def _cloud_at(t, clouds):
 def estimate(rows, illum, clouds, dark_sun_alt=-18.0):
     """Natural + artificial zenith brightness from one night's annotated rows (t, mpsas,
     sun_alt, moon_alt). clouds: [(t, %)] or [] when unknown. Returns a dict or None."""
-    vals, corrected, cloudy = [], 0, 0
+    vals, corrected, cloudy, sensed = [], 0, 0, 0
     for r in rows:
         m, sa, ma = r.get("mpsas"), r.get("sun_alt"), r.get("moon_alt")
         if m is None or sa is None or sa >= dark_sun_alt:
             continue
-        if clouds:
+        a, mv = r.get("point_alt"), r.get("moving_s")
+        if (a is not None and a < ZENITH_MIN_ALT) or (mv is not None and mv > MOVING_MAX_S):
+            continue                           # the meter was aimed off the zenith, or moving
+        if r.get("cloud"):                     # the cloud sensor saw this minute: it beats the forecast
+            sensed += 1
+            if r["cloud"] != "clear":
+                cloudy += 1
+                continue
+        elif clouds:
             c = _cloud_at(r["t"], clouds)
             if c is None or c > CLEAR_MAX:
                 cloudy += 1
@@ -103,7 +114,8 @@ def estimate(rows, illum, clouds, dark_sun_alt=-18.0):
         return None
     sky = statistics.median(vals)
     return {"mpsas": round(sky, 2), "bortle": bortle(sky), "minutes": len(vals),
-            "moon_corrected": corrected, "clear_checked": bool(clouds), "moon_illum": round(illum, 3)}
+            "moon_corrected": corrected, "clear_checked": bool(clouds) or sensed > 0,
+            "cloud_sensor_minutes": sensed, "moon_illum": round(illum, 3)}
 
 
 def expected(base_mpsas, moon_alts, illum):

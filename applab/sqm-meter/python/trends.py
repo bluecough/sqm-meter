@@ -260,10 +260,20 @@ def read_rows(path, to_mpsas):
                         "temp_c": _f(row.get("temp_c")), "rh": _f(row.get("rh")),
                         "lat": _f(row.get("gps_lat")), "lon": _f(row.get("gps_lon")),
                         "alt": _f(row.get("gps_alt_m")), "sats": _f(row.get("gps_sats")),
-                        "hdop": _f(row.get("gps_hdop")), "p": _f(row.get("pressure_hpa"))}
+                        "hdop": _f(row.get("gps_hdop")), "p": _f(row.get("pressure_hpa")),
+                        "sky_t": _f(row.get("sky_temp_c")), "cloud": row.get("cloud") or None,
+                        "point_alt": _f(row.get("imu_alt_deg")), "moving_s": _f(row.get("imu_moving_s"))}
     # one row per minute, in time order: if the clock was ever misread the same minute can
     # appear twice or out of order; the row written last is the one kept
     return [out[k] for k in sorted(out)]
+
+ZENITH_MIN_ALT = 75.0       # with an accelerometer: minutes aimed lower than this aren't zenith readings
+MOVING_MAX_S = 10           # nor are minutes with more than this many seconds of slewing
+
+def zenith_ok(r):
+    """The minute's sky reading is a zenith reading (always true for logs without an accelerometer)."""
+    a, mv = r.get("point_alt"), r.get("moving_s")
+    return (a is None or a >= ZENITH_MIN_ALT) and (mv is None or mv <= MOVING_MAX_S)
 
 def _site(rows, fallback):
     lat = [r["lat"] for r in rows if r["lat"] is not None]
@@ -322,8 +332,10 @@ def summarize(night, path, to_mpsas, fallback_site):
         moonless = [r for r in dark if r["moon_alt"] < 0]
     else:
         dark, moonless = rows, []
-    dm = [r["mpsas"] for r in dark if r["mpsas"] is not None]
-    mm = [r["mpsas"] for r in moonless if r["mpsas"] is not None]
+    dm = [r["mpsas"] for r in dark if r["mpsas"] is not None and zenith_ok(r)]
+    mm = [r["mpsas"] for r in moonless if r["mpsas"] is not None and zenith_ok(r)]
+    sensed = [r for r in dark if r.get("cloud")]
+    aimed = [r for r in dark if not zenith_ok(r)]
     tc = [r["temp_c"] for r in (dark or rows) if r["temp_c"] is not None]
     ta = [r["temp_c"] for r in rows if r["temp_c"] is not None]       # the whole noon-to-noon day
     rh = [r["rh"] for r in (dark or rows) if r["rh"] is not None]
@@ -349,6 +361,11 @@ def summarize(night, path, to_mpsas, fallback_site):
             "rh_mean": _r(statistics.fmean(ra), 1) if ra else None,
             "p_min_hpa": _r(min(pa), 2) if pa else None, "p_max_hpa": _r(max(pa), 2) if pa else None,
             "p_mean_hpa": _r(statistics.fmean(pa), 2) if pa else None,
+            "cloud_sensor_hours": round(len(sensed) / 60, 2) if sensed else None,
+            "cloud_sensor_clear_hours": round(sum(1 for r in sensed if r["cloud"] == "clear") / 60, 2) if sensed else None,
+            "sky_temp_median_c": _r(statistics.median([r["sky_t"] for r in sensed if r.get("sky_t") is not None]), 1)
+                                 if any(r.get("sky_t") is not None for r in sensed) else None,
+            "off_zenith_hours": round(len(aimed) / 60, 2) if aimed else None,
             "gps": gps_stats(rows)}
 
 def series(path, to_mpsas, fallback_site):

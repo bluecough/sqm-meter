@@ -17,7 +17,15 @@ calibration (zero point, offset, dark), keeps history, logs CSV, and serves:
   POST /api/calibration/dark/clear
   POST /api/calibration/session/delete {"id": "..."}
   POST /api/calibration/reset
-  GET  /api/gps                   NEO-7M position / fix / satellites / UTC
+  GET  /api/gps                   GPS (NEO-7M or NEO-M8N) position / fix / satellites / UTC
+  GET  /api/cloud                 MLX90614 cloud sensor: corrected sky temperature, clear / cloudy / overcast
+  POST /api/settings/cloud        {"clear": -5, "cloudy": 0, "k1": 33, ...}  limits (C) and correction factors
+  GET  /api/motion                accelerometer: pointing altitude / azimuth, slews, settling, bumps, vibration
+  POST /api/motion/zenith         {}  the telescope (or meter) points straight up now: use this as the axis
+  POST /api/motion/zenith/reset   back to the board's own +Z axis
+  POST /api/motion/align          {"az": 182.5}  true azimuth the telescope points at now; {"clear": true} to drop
+  POST /api/motion/compass/reset  forget the learned compass and start again
+  GET  /api/hardware              which sensors the sketch found, and where
   GET  /csv                       tonight's log (one CSV per night, one row per minute)
   GET  /api/logs                  list of log files
   GET  /api/trends?nights=30      one summary per night (SQM, Moon, weather, GPS); 0 = all nights
@@ -28,7 +36,8 @@ calibration (zero point, offset, dark), keeps history, logs CSV, and serves:
   POST /api/logs/delete_older     {"date": "2026-12-01", "dry_run": true}  files older than the date
   POST /api/logs/retention        {"days": 365}   0 = keep forever
   GET  /api/say?what=all          one spoken sentence or three, for Siri Shortcuts:
-                                  what = all | sky | weather | dew | gps | time | tonight, units = us | metric
+                                  what = all | sky | clouds | scope | weather | dew | gps | time | tonight,
+                                  units = us | metric
                                   (default: the °F / °C choice on the web page)
   POST /api/settings/units        {"unit": "C"}   temperature units for the page and Siri
   POST /api/settings/weather      {"enabled": false}  stop the Open-Meteo lookup
@@ -67,6 +76,8 @@ import timesrc
 import weather
 import postcodes
 import alerts
+import cloud
+import motion
 from gps import GPS
 
 PORT = int(os.environ.get("SQM_PORT", "5001"))
@@ -90,7 +101,9 @@ SQM_STALE_S = 150                    # a dark-sky reading takes up to ~56 s
 
 LOG_FIELDS = ["utc", "readings", "mpsas", "mpsas_uncal", "err", "raw_norm", "counts", "samples",
               "gain_idx", "temp_c", "rh", "dewpoint_c", "zero_point", "offset", "dark_norm",
-              "gps_lat", "gps_lon", "gps_alt_m", "gps_sats", "gps_hdop", "pressure_hpa"]
+              "gps_lat", "gps_lon", "gps_alt_m", "gps_sats", "gps_hdop", "pressure_hpa",
+              "sky_temp_c", "ir_sky_c", "ir_amb_c", "cloud",
+              "imu_alt_deg", "imu_az_deg", "imu_vib_mg", "imu_moving_s", "imu_bumps"]
 
 lock = threading.Lock()
 gps = GPS()
@@ -108,6 +121,9 @@ chart_hist = deque(maxlen=72 * 60 + 60)   # one point per minute (t, mean raw_no
 env_hist = deque(maxlen=72 * 60 + 60)     # one point per minute (t, temp_c, rh), for the chart
 acc = {"m": None}                    # readings of the minute being averaged
 baro_hist = deque(maxlen=72 * 60 + 60)   # one point per minute (t, station hPa): chart and 3 h tendency
+CLOUD = cloud.Cloud()                # MLX90614 sky thermometer (optional)
+MOTION = motion.Motion()             # accelerometer / IMU (optional)
+hardware = {}                        # what the sketch found: {"tsl": "TSL2591 0x29 header", ...}
 
 
 # ---------------------------------------------------------------- settings + log files
@@ -117,7 +133,9 @@ SETTING_DEFAULTS = {"retention_days": 0,
                     "ntp_server": "pool.ntp.org",
                     "temp_unit": "F",                                # web page and Siri: "F" or "C"
                     "weather_lookup": True,                          # ask Open-Meteo about rain
-                    "alert": None}                                   # clear-sky MQTT alert (see ALERT_DEFAULTS)
+                    "alert": None,                                   # clear-sky MQTT alert (see ALERT_DEFAULTS)
+                    "cloud": None,                                   # cloud sensor limits (see cloud.DEFAULTS)
+                    "motion": None}                                  # pointing axis, compass fit, azimuth offset
 
 def load_settings():
     try:
@@ -421,9 +439,54 @@ def on_baro_update(pressure_pa, temp_c, ok):
             acc["pp"] = acc.get("pp", 0.0) + pressure_pa / 100.0
             acc["np"] = acc.get("np", 0) + 1
 
+def cloud_cfg():
+    return {**cloud.DEFAULTS, **(settings.get("cloud") or {})}
+
+def motion_cfg():
+    c = dict(settings.get("motion") or {})
+    s = current_site()
+    c["_north"] = not (s and s[0] < 0)               # the compass check needs the hemisphere
+    return c
+
+def air_temp():
+    """Air temperature from the Modulino, when it's fresh (lock held)."""
+    if env.get("ok") and wallclock() - env.get("t", 0) < STALE_S:
+        return env["temp_c"]
+    return None
+
+def on_mlx_update(obj_c, amb_c, ok):
+    now = wallclock()
+    with lock:
+        roll_minute(now)
+        ch = CLOUD.feed(obj_c, amb_c, bool(ok), air_temp(), cloud_cfg(), now)
+    if ch:
+        threading.Thread(target=cloud_alert, args=(ch,), daemon=True).start()
+
+def on_imu_update(line):
+    d = motion.parse(line)
+    if not d:
+        return
+    now = wallclock()
+    with lock:
+        roll_minute(now)
+        _, changes = MOTION.feed(d, now, motion_cfg())
+        if changes:
+            settings["motion"] = {**(settings.get("motion") or {}), **changes}
+            save_settings()
+
+def on_hw(text):
+    with lock:
+        hardware.clear()
+        for part in str(text).split(";"):
+            k, _, v = part.partition("=")
+            if k.strip():
+                hardware[k.strip()] = v.strip()
+        hardware["t"] = wallclock()
+
 def flush_minute():
     """Write the averaged minute (lock held): one CSV row and one chart point."""
-    if acc.get("m") is None or (acc["n"] == 0 and acc["ne"] == 0 and not acc.get("np")):
+    if acc.get("m") is None or (acc["n"] == 0 and acc["ne"] == 0 and not acc.get("np")
+                                and not CLOUD.has_minute(acc["m"]) and not MOTION.has_minute(acc["m"])):
         acc["m"] = None
         return
     t0 = acc["m"] * 60
@@ -447,6 +510,8 @@ def flush_minute():
         p = acc["pp"] / acc["np"]
         baro_hist.append((t0 + 30, p))
         row.update(pressure_hpa=r(p, 2))
+    row.update(CLOUD.take_minute(acc["m"]))
+    row.update(MOTION.take_minute(acc["m"]))
     g = gps.view()
     if g.get("fix") and g.get("altitude_m") is not None:
         a0 = settings.get("altitude_m")                   # slow average for sea-level pressure
@@ -535,7 +600,7 @@ def log_lines(f):
 def seed_history():
     """After a restart, refill the history chart (SQM and temperature) from the logs."""
     since, late = wallclock() - HIST_S, wallclock() + 120
-    sq, en, bp = {}, {}, {}
+    sq, en, bp, sk = {}, {}, {}, {}
     for name in sorted(n for n in os.listdir(LOG_DIR) if NIGHT_RE.match(n))[-4:]:
         try:
             with open(os.path.join(LOG_DIR, name), newline="", errors="replace") as f:
@@ -550,6 +615,9 @@ def seed_history():
                     ph = _num(row.get("pressure_hpa"))
                     if ph is not None:
                         bp[t] = ph
+                    st = _num(row.get("sky_temp_c"))
+                    if st is not None:
+                        sk[t] = st
                     if rn is not None:
                         sq[t] = rn
                     if tc is not None and rh is not None:
@@ -561,6 +629,7 @@ def seed_history():
         for t, p in baro_hist:
             bp[t] = p
         baro_hist.clear(); baro_hist.extend(sorted(bp.items()))
+        CLOUD.seed(sorted(sk.items()))
     # data from before the nightly logs existed: the old one-row-per-reading sqm_log.csv
     threading.Thread(target=seed_legacy, args=(since,), daemon=True).start()
 
@@ -639,7 +708,8 @@ def view_sqm():
             "nelm": r(nelm(m), 1) if m is not None else None,
             "counts": sqm["counts"], "samples": sqm["samples"], "gain_idx": sqm["gain_idx"],
             "calibrated": cal_summary()["calibrated"],
-            "below_dark_floor": m is None}
+            "below_dark_floor": m is None,
+            "pointing": MOTION.pointing(wallclock())}    # None without an accelerometer
 
 def view_tsl():
     if not tsl:
@@ -679,6 +749,28 @@ def view_baro():
             "sea_level_hpa": r(slp, 1), "sea_level_inhg": r(slp * 0.0295300, 2) if slp is not None else None,
             "altitude_m": r(alt, 1), "tendency_3h_hpa": r(tend, 1), "tendency": word,
             "sensor_temp_c": r(baro.get("temp_c"), 1) if ok else None}
+
+def lst_deg(lon, ts=None):
+    """Mean sidereal time at a longitude, degrees."""
+    d = (ts or wallclock()) / 86400.0 + 2440587.5 - 2451545.0
+    return (280.46061837 + 360.98564736629 * d + lon) % 360.0
+
+def view_cloud():
+    e = env if env.get("ok") else {}
+    return CLOUD.view(cloud_cfg(), wallclock(), rh=e.get("rh"))
+
+def view_motion():
+    site = current_site()
+    now = wallclock()
+    v = MOTION.view(now, motion_cfg(), site=site, lst_deg=lst_deg(site[1], now) if site else None)
+    return v
+
+def view_hardware():
+    if not hardware:
+        return {"known": False}
+    out = {"known": True, "age_s": round(wallclock() - hardware.get("t", 0)),
+           "parts": {k: v for k, v in hardware.items() if k != "t"}}
+    return out
 
 def view_env():
     if not env:
@@ -843,6 +935,13 @@ def say_sky():
         return out
     out = (f"The sky is {m:.2f} magnitudes per square arcsecond, about Bortle {q['bortle']}. "
            f"You should see stars down to about magnitude {q['nelm']:.1f}.")
+    pt = q.get("pointing")
+    if pt and pt["moving"]:
+        out += " The telescope is moving, so that reading mixes different parts of the sky."
+    elif pt and not pt["zenith"]:
+        out += (f" The meter is aimed {pt['alt_deg']:.0f} degrees above the horizon, not straight up, "
+                "so that's not a zenith reading; lower sky reads brighter.")
+    cv = view_cloud()
     n = (st or {}).get("now", {})
     lit = round(100 * (st or {}).get("moon_illum", 0))
     if n.get("moon_up") and lit >= 5:
@@ -851,7 +950,9 @@ def say_sky():
             out += f" It sets at {_spoken_time(ev['moonset'])}."
     else:
         ref = clear_sky_reference()
-        if ref is not None and m < ref - 0.7:
+        if cv.get("ok"):
+            pass                                     # the cloud sensor says it below
+        elif ref is not None and m < ref - 0.7:
             out += (f" That's {ref - m:.1f} brighter than your usual clear, Moon-free sky of {ref:.1f}, "
                     "so it's probably cloudy or hazy.")
         if "moonrise" in ev and dark and ev["moonrise"] < dark[0][1] and lit >= 5:
@@ -866,6 +967,10 @@ def say_sky():
             d = m - to_mpsas(statistics.median(old))
             if abs(d) >= 0.1:
                 out += f" That's {abs(d):.1f} {'darker' if d > 0 else 'brighter'} than half an hour ago."
+    if cv.get("ok"):
+        out += f" The cloud sensor says the sky is {cv['words']}."
+        if cv.get("variable"):
+            out += " Its reading is changing a lot, so cloud is passing."
     e = view_env()
     wet, phrase = wet_state()
     humid = e.get("ok") and not e.get("stale") and (e.get("dew_risk") or (e.get("rh") or 0) >= 97)
@@ -985,6 +1090,54 @@ def say_gps(metric=False):
         out += " Using the " + ("entered coordinates" if s[2] == "manual" else "last GPS position") + " for the location."
     return out
 
+def say_clouds(metric=False):
+    v = view_cloud()
+    if not v.get("available"):
+        return "There's no cloud sensor fitted."
+    if not v.get("ok"):
+        return "The cloud sensor has no recent reading."
+    t = v["sky_temp_c"] if metric else v["sky_temp_c"] * 9 / 5 + 32
+    unit = "degrees Celsius" if metric else "degrees"
+    out = f"The cloud sensor reads the sky at {t:.0f} {unit} after correction, so it's {v['words']}."
+    since = v.get("since")
+    if since and wallclock() - since >= 600:
+        out += f" It has been {v['words']} since {_spoken_time(since)}."
+    if v.get("variable"):
+        out += " The reading is changing a lot, which usually means patches of cloud passing."
+    if v.get("maybe_wet"):
+        out += " The air is nearly saturated, so the sensor's lens may be wet, which reads like cloud."
+    return out
+
+def say_scope():
+    v = view_motion()
+    if not v.get("available"):
+        return "There's no accelerometer fitted."
+    if v.get("stale"):
+        return "The accelerometer has no recent reading."
+    st = v["state"]
+    out = {"still": "The telescope is still", "slewing": "The telescope is moving",
+           "vibrating": "The telescope is vibrating, probably from wind",
+           "settling": f"The telescope is settling after a {(v.get('settling') or {}).get('cause', 'slew')}"}.get(st, "The telescope")
+    if v["aimed_at_zenith"]:
+        out += ", pointing straight up."
+    else:
+        out += f", pointing {v['alt_deg']:.0f} degrees above the horizon"
+        if v.get("az_deg") is not None:
+            out += f" at azimuth {v['az_deg']:.0f}."
+        elif v.get("az_magnetic_deg") is not None:
+            out += f" at a magnetic azimuth of about {v['az_magnetic_deg']:.0f}."
+        else:
+            out += "."
+    if v.get("tracking"):
+        out += " It's tracking."
+    last = next((e for e in v.get("events", []) if e["kind"] == "slew" and e.get("settled")), None)
+    if last and last.get("settle_s") is not None:
+        out += f" The last slew settled in {last['settle_s']:.0f} seconds."
+    n = v.get("bumps_1h") or 0
+    if n:
+        out += f" It was bumped {n} time{'s' if n != 1 else ''} in the last hour."
+    return out
+
 def say_time():
     c = CLOCK.status()
     if c["source"] == "system":
@@ -996,7 +1149,8 @@ def say_time():
 def say(what, metric=False):
     parts = {"sky": say_sky, "weather": lambda: say_weather(metric), "dew": lambda: say_dew(metric),
              "humidity": lambda: say_dew(metric), "gps": lambda: say_gps(metric), "time": say_time,
-             "tonight": say_tonight}
+             "tonight": say_tonight, "clouds": lambda: say_clouds(metric), "cloud": lambda: say_clouds(metric),
+             "scope": say_scope, "telescope": say_scope}
     if what in parts:
         return parts[what]()
     sky = say_sky()
@@ -1022,12 +1176,13 @@ def view_history(hours):
     temps.update({round(t / 60): tc for t, tc, _ in erows[-1:]})
     pres = [{"t": round(t), "hpa": round(p, 2),
              "slp": r(sea_level_hpa(p, temps.get(round(t / 60)), alt), 2)} for t, p in prows if t >= since]
-    return {"hours": hours, "sqm": pts, "environment": envp, "pressure": pres}
+    return {"hours": hours, "sqm": pts, "environment": envp, "pressure": pres,
+            "cloud": CLOUD.history(since)}
 
 
 # ---------------------------------------------------------------- trends (from the nightly files)
 TREND_CACHE = os.path.join(LOG_DIR, ".trends_cache.json")
-TREND_VERSION = 4                    # bump when the summary gains fields, so old cache entries are redone
+TREND_VERSION = 5                    # bump when the summary gains fields, so old cache entries are redone
 trend_lock = threading.Lock()        # file reading happens outside the main lock
 try:
     with open(TREND_CACHE) as f:
@@ -1333,6 +1488,72 @@ def act_ntp(body):
     CLOCK.check_ntp()                              # network: outside the main lock
     return CLOCK.status()
 
+def act_cloud(body):
+    c = dict(settings.get("cloud") or {})
+    try:
+        for k in ("clear", "cloudy", "k1", "k2", "k3", "k4", "k5", "k6", "k7"):
+            if k in body and body[k] not in (None, ""):
+                c[k] = round(float(body[k]), 3)
+    except (TypeError, ValueError):
+        raise ValueError("the limits and factors must be numbers")
+    if body.get("defaults"):
+        c = {}
+    full = {**cloud.DEFAULTS, **c}
+    if not -60 <= full["clear"] < full["cloudy"] <= 40:
+        raise ValueError("the clear limit must be below the overcast limit (both between -60 and 40 °C)")
+    settings["cloud"] = c
+    save_settings()
+    CLOUD.reclassify(full, wallclock())
+    return view_cloud()
+
+def act_motion_zenith(_):
+    v = MOTION.cur
+    if not v or wallclock() - v["t"] > 10:
+        raise ValueError("no accelerometer reading yet")
+    if MOTION.state not in ("still", "vibrating"):
+        raise ValueError("wait until the telescope is still, then try again")
+    m = dict(settings.get("motion") or {})
+    m["axis"] = [round(x, 5) for x in v["u"]]
+    m.pop("az_offset", None)                         # an azimuth alignment was for the old axis
+    settings["motion"] = m
+    save_settings()
+    return {"axis": m["axis"]}
+
+def act_motion_zenith_reset(_):
+    m = dict(settings.get("motion") or {})
+    m.pop("axis", None); m.pop("az_offset", None)
+    settings["motion"] = m
+    save_settings()
+    return {"axis": [0, 0, 1]}
+
+def act_motion_align(body):
+    m = dict(settings.get("motion") or {})
+    if body.get("clear"):
+        m.pop("az_offset", None)
+    else:
+        try:
+            az = float(body["az"]) % 360.0
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("give the azimuth the telescope points at, in degrees from north through east")
+        cur = MOTION.cur
+        if MOTION.state not in ("still", "vibrating"):
+            raise ValueError("wait until the telescope is still on the target, then align")
+        if not cur or cur.get("az") is None:
+            raise ValueError("the compass has no azimuth yet: move the telescope between a few targets "
+                             "so it can learn, and don't align near the zenith")
+        m["az_offset"] = round((az - cur["az"] + 180.0) % 360.0 - 180.0, 2)
+    settings["motion"] = m
+    save_settings()
+    return {"az_offset": m.get("az_offset")}
+
+def act_motion_compass_reset(_):
+    m = dict(settings.get("motion") or {})
+    m.pop("compass", None); m.pop("az_offset", None)
+    settings["motion"] = m
+    save_settings()
+    MOTION.reset_compass()
+    return {"reset": True}
+
 def act_browser_time(body):
     CLOCK.browser_sample(body["t"])
     tz, off = str(body.get("tz") or "")[:64], body.get("offset_min")
@@ -1350,6 +1571,7 @@ ALERT_DEFAULTS = {"enabled": False,
                   "topic": "sqm/alerts/clear-sky", "format": "json",
                   "pushover": False, "po_token": "", "po_user": "", "po_priority": 0,
                   "max_cloud": 20, "min_hours": 2.0, "after": "15:00",
+                  "sensor": False, "sensor_last_t": None,         # cloud-sensor "clearing" / "clouding over" messages
                   "sent_night": None, "sent_t": None, "last_error": None, "last_ok_t": None,
                   "checked_night": None, "checked_t": None, "checked_result": None}
 alert_lock = threading.Lock()
@@ -1534,10 +1756,16 @@ def alert_channels(c=None):
         out.append("pushover")
     return out
 
-def alert_send(v, test=False):
-    """Send on every channel that's switched on and set up. Returns {channel: None or error}."""
+def alert_send(v, test=False, msg=None):
+    """Send on every channel that's switched on and set up. Returns {channel: None or error}.
+    msg: (title, text, kind) for a message that isn't the forecast alert."""
     c = alert_cfg()
-    title, text, link = alert_text(v, test)
+    if msg:
+        title, text, kind = msg
+        _, _, link = alert_text(None, True)
+    else:
+        title, text, link = alert_text(v, test)
+        kind = "test" if test else "clear-sky"
     res = {}
     for ch in alert_channels(c):
         try:
@@ -1545,9 +1773,10 @@ def alert_send(v, test=False):
                 payload = (f"{title}: {text}" + (f" {link}" if link else "") if c["format"] == "text" else
                            json.dumps({"title": title, "message": text, "url": link,
                                        "url_title": "Astrospheric forecast", "source": "sqm-meter",
-                                       "kind": "test" if test else "clear-sky",
-                                       "night": None if test else v.get("night"),
-                                       "seeing": (v or {}).get("seeing"), "sky": (v or {}).get("sky")}))
+                                       "kind": kind,
+                                       "night": None if test or msg else v.get("night"),
+                                       "seeing": (v or {}).get("seeing"), "sky": (v or {}).get("sky"),
+                                       "cloud_sensor": cloud_brief()}))
                 alerts.mqtt_publish(c["host"], c["port"], c["topic"], payload, user=c["user"] or None,
                                     password=c["password"] or None, tls=bool(c["tls"]),
                                     client_id="sqm-meter-alert")
@@ -1558,6 +1787,61 @@ def alert_send(v, test=False):
         except Exception as e:
             res[ch] = f"{type(e).__name__}: {e}"
     return res
+
+def cloud_brief():
+    """The cloud sensor in a few fields for MQTT, or None without one (takes the lock)."""
+    with lock:
+        v = view_cloud()
+    if not v.get("ok"):
+        return None
+    return {k: v.get(k) for k in ("state", "sky_temp_c", "ir_sky_c", "cover_pct", "variable", "since")}
+
+CLOUD_HOLD_S = 20 * 60          # the old state must have lasted this long
+CLOUD_GAP_S = 30 * 60           # at most one cloud-sensor message per half hour
+
+def cloud_alert(change):
+    """The cloud sensor's state changed: if switched on, tell the alert channels when the sky
+    clears after cloud, or clouds over after being clear, during astronomical darkness."""
+    try:
+        t, old, new, old_since = change
+        c = alert_cfg()
+        if not c["enabled"] or not c.get("sensor") or not alert_channels(c) or not old:
+            return
+        clearing = new == "clear"
+        if not clearing and old != "clear":           # cloudy <-> overcast: not worth a message
+            return
+        held = t - old_since if old_since else 0
+        now = wallclock()
+        if held < CLOUD_HOLD_S or (c.get("sensor_last_t") and now - c["sensor_last_t"] < CLOUD_GAP_S):
+            return
+        tn = view_tonight()
+        if not any(a <= now < b for a, b in (tn.get("dark") or [])):
+            return
+        with lock:
+            v = view_cloud()
+            q = view_sqm()
+        unit = settings.get("temp_unit", "F")
+        tv = v.get("sky_temp_c")
+        ts = "" if tv is None else (f" ({tv:.0f} °C corrected sky)" if unit == "C" else f" ({tv * 9 / 5 + 32:.0f} °F corrected sky)")
+        dur = f"{held / 3600:.1f} h" if held >= 5400 else f"{held / 60:.0f} min"
+        if clearing:
+            title = "Sky clearing"
+            text = f"The cloud sensor sees a clear sky{ts} after {dur} of cloud."
+            if q.get("available") and not q.get("stale") and q.get("mpsas") is not None:
+                text += f" Sky brightness {q['mpsas']:.2f} mag/arcsec²."
+        else:
+            title = "Clouds coming in"
+            text = f"The cloud sensor reads {cloud.WORDS.get(new, new)}{ts} after {dur} of clear sky."
+        res = alert_send(None, msg=(title, text, "cloud-sensor"))
+        errs = {k: e for k, e in res.items() if e}
+        with lock:
+            upd = {"sensor_last_t": round(now)} if len(errs) < len(res) else {}
+            upd["last_error"] = "; ".join(f"{k}: {e}" for k, e in errs.items()) or alert_cfg().get("last_error")
+            settings["alert"] = {**alert_cfg(), **upd}
+            save_settings()
+        print(f"sqm-meter: cloud sensor {old} -> {new}: " + ("sent" if len(errs) < len(res) else "sending failed"), flush=True)
+    except Exception:
+        traceback.print_exc()
 
 def alert_after_reached(now):
     c = alert_cfg()
@@ -1628,7 +1912,8 @@ def view_alert():
     reached, start = alert_after_reached(now)
     out = {k: c[k] for k in ("enabled", "mqtt", "host", "port", "user", "tls", "topic", "format",
                              "pushover", "po_user", "po_priority", "max_cloud",
-                             "min_hours", "after", "sent_night", "sent_t", "last_error", "last_ok_t",
+                             "min_hours", "after", "sensor", "sensor_last_t",
+                             "sent_night", "sent_t", "last_error", "last_ok_t",
                              "checked_night", "checked_t", "checked_result")}
     if out["po_user"]:                               # show only the end of the user key
         out["po_user"] = "…" + out["po_user"][-4:]
@@ -1640,7 +1925,7 @@ def view_alert():
 
 def act_alert_settings(body):
     c = alert_cfg()
-    for k in ("enabled", "tls", "mqtt", "pushover"):
+    for k in ("enabled", "tls", "mqtt", "pushover", "sensor"):
         if k in body:
             c[k] = bool(body[k])
     for k in ("po_token", "po_user"):                  # secrets: only replaced when a new value is sent
@@ -1709,6 +1994,11 @@ NOLOCK = {"/api/time/browser": act_browser_time, "/api/location/zip": act_zip, "
           "/api/alert/test": act_alert_test}
 
 ACTIONS = {"/api/calibration/reference": act_reference,
+           "/api/settings/cloud": act_cloud,
+           "/api/motion/zenith": act_motion_zenith,
+           "/api/motion/zenith/reset": act_motion_zenith_reset,
+           "/api/motion/align": act_motion_align,
+           "/api/motion/compass/reset": act_motion_compass_reset,
            "/api/settings/units": act_units,
            "/api/settings/weather": act_weather,
            "/api/settings/alert": act_alert_settings,
@@ -1811,6 +2101,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(view_tsl())
             if p == "/api/environment":
                 return self._json(view_env())
+            if p == "/api/cloud":
+                return self._json(view_cloud())
+            if p == "/api/motion":
+                return self._json(view_motion())
+            if p == "/api/hardware":
+                return self._json(view_hardware())
             if p == "/api/calibration":
                 return self._json(cal_summary())
             if p == "/api/calibration/dark/status":
@@ -1883,6 +2179,7 @@ def view_current():
     """Everything the web page's top cards show (lock held)."""
     return {"sqm": view_sqm(), "tsl2591": view_tsl(),
             "environment": view_env(), "pressure": view_baro(), "weather": WX.view(), "gps": gps.view(),
+            "cloud": view_cloud(), "motion": view_motion(), "hardware": view_hardware(),
             "calibration": cal_summary(), "utc": utc(),
             "time": CLOCK.status(), "location": site_view(),
             "temp_unit": settings.get("temp_unit", "F"),
@@ -1955,8 +2252,11 @@ def mcp_say(a):
 
 MCP = mcp.Server({
     "get_current": ("Live readings: sky brightness (mag/arcsec², Bortle, uncertainty), the TSL2591 light "
-                    "sensor, temperature, humidity, dew point, pressure (if a BMP388 is fitted), nearby rain / snow / fog / cloud cover from Open-Meteo, GPS fix, "
-                    "clock status, location in use and a short calibration summary.",
+                    "sensor, temperature, humidity, dew point, pressure (BMP388 / BMP390 / BMP581, if fitted), nearby rain / snow / fog / cloud cover from Open-Meteo, GPS fix, "
+                    "clock status, location in use, a short calibration summary, the MLX90614 cloud sensor (corrected sky "
+                    "temperature in C and clear / cloudy / overcast, if fitted), the accelerometer's telescope motion "
+                    "(pointing altitude, azimuth once the compass is learned, still / slewing / settling / vibrating, recent "
+                    "slews with settle times, bumps, if fitted) and which sensors the sketch found.",
                     mcp.obj(), mcp_current),
     "get_tonight": ("Tonight's sunset, civil/nautical/astronomical twilight, sunrise, moonrise/moonset, the "
                     "astronomical-dark and Moon-down dark windows (Unix times) and the Moon's illumination.",
@@ -1979,8 +2279,8 @@ MCP = mcp.Server({
     "list_logs": ("The nightly CSV log files on the board (most recent 60), with sizes.", mcp.obj(), mcp_logs),
     "get_calibration": ("Full calibration state: reference sessions and their offsets, the applied offset, and "
                         "the dark levels with their temperatures and fitted curve.", mcp.obj(), mcp_calibration),
-    "say": ("The same spoken sentence Siri reads: what = all, sky, weather, dew, gps, time or tonight.",
-            mcp.obj({"what": {"type": "string", "enum": ["all", "sky", "weather", "dew", "gps", "time", "tonight"],
+    "say": ("The same spoken sentence Siri reads: what = all, sky, clouds, scope, weather, dew, gps, time or tonight.",
+            mcp.obj({"what": {"type": "string", "enum": ["all", "sky", "clouds", "scope", "weather", "dew", "gps", "time", "tonight"],
                               "default": "all"},
                      "metric": {"type": "boolean", "default": False}}), mcp_say),
 })
@@ -2004,6 +2304,10 @@ def alpaca_values():
             out["skybrightness"] = (round(lux(tsl["full"], tsl["ir"], tsl["gain_idx"]), 6), tsl["t"])
         if baro.get("ok") and wallclock() - baro["t"] < STALE_S * 2:
             out["pressure"] = (round(baro["hpa"], 2), baro["t"])     # station pressure, as ASCOM wants
+        if CLOUD.fresh(wallclock()):
+            c = CLOUD.raw
+            out["skytemperature"] = (round(c["ir_sky_c"], 2), c["t"])  # what the IR thermometer reads
+            out["cloudcover"] = (round(cloud.cover(c["tsky"], cloud_cfg()), 0), c["t"])
         out["sqm_view"] = view_sqm()
     out["gps_view"] = {**gps.view(), "site": site_view()["in_use"], "time_source": CLOCK.source,
                        "time_correction_s": round(CLOCK.applied, 3)}
@@ -2024,6 +2328,9 @@ Bridge.provide("tsl_frame", on_tsl_frame)
 Bridge.provide("env_update", on_env_update)
 Bridge.provide("baro_update", on_baro_update)
 Bridge.provide("sqm_update", on_sqm_update)
+Bridge.provide("mlx_update", on_mlx_update)
+Bridge.provide("imu_update", on_imu_update)
+Bridge.provide("hw", on_hw)
 server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 gps.serve_tcp(NMEA_PORT)
