@@ -4,13 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SQM meter demo</title>
-<meta name="claude:search" content="A working copy of a DIY sky quality meter's web page, filled with two years of simulated readings. It shows live sky brightness, Bortle class, temperature, humidity, pressure, nearby weather, seeing and air quality, an infrared cloud sensor, telescope motion (pointing, slews, settle times and bumps from an accelerometer), GPS with sidereal time, history charts, nightly trends with Moon and twilight, and calibration controls, in dark, light or red night mode. Similar to a Unihedron SQM dashboard.">
+<meta name="claude:search" content="A working copy of a DIY sky quality meter's web page, filled with two years of simulated readings. It shows live sky brightness, Bortle class, temperature, humidity, pressure, nearby weather, seeing and air quality, an infrared cloud sensor, telescope motion (a 3D view of the mount and where it points, slews, settle times and bumps from an accelerometer), GPS with sidereal time, history charts, nightly trends with Moon and twilight, and calibration controls, in dark, light or red night mode. Similar to a Unihedron SQM dashboard.">
 <script>
 // Demo mode: answers the page's API calls from recorded simulator data; nothing reaches a board.
 {
   const _fetch = window.fetch.bind(window), _D = Date;
   const data = _fetch("demo.json").then(r => r.json());
   let shift = 0, t0 = _D.now(), unit = "F", mode = "telescope";
+  let corr = { alt: 0, az: 0, undo: null };          // pointing corrections tried in the demo, kept in this tab only
+  const adj = m => {
+    if (!m || !m.available) return m;
+    const az = v => v == null ? v : Math.round(((v + corr.az) % 360 + 360) % 360 * 10) / 10;
+    const alt = v => Math.round(Math.min(90, v + corr.alt) * 100) / 100;
+    return { ...m, alt_deg: alt(m.alt_deg), zenith_distance_deg: Math.round((90 - alt(m.alt_deg)) * 100) / 100,
+             az_deg: az(m.az_deg), can_undo: !!corr.undo, track: (m.track || []).map(p => [p[0], alt(p[1]), az(p[2])]) };
+  };
+  const frame = d => d.current[Math.floor((_D.now() - t0) / 3000) % d.current.length];
   data.then(d => { const c = d.current[d.current.length - 1]; shift = Date.parse(c.utc) - _D.now(); });
   class FakeDate extends _D {
     constructor(...a) { if (a.length) super(...a); else super(_D.now() + shift); }
@@ -34,13 +43,26 @@
     if (post) {
       if (p === "/api/settings/units") { unit = JSON.parse(init.body || "{}").unit === "C" ? "C" : "F"; return json({ temp_unit: unit }); }
       if (p === "/api/time/browser") return json({ ok: true });
+      if (p === "/api/motion/correct") {
+        const b = JSON.parse(init.body || "{}"), m = adj(frame(d).motion);
+        if (b.undo) { if (!corr.undo) return json({ ok: false, error: "nothing to undo" }); corr = corr.undo; }
+        else {
+          const prev = { ...corr };
+          if (b.alt != null) corr.alt += b.alt - m.alt_deg;
+          if (b.az != null && m.az_deg != null) corr.az += ((b.az - m.az_deg + 540) % 360) - 180;
+          corr.undo = prev;
+        }
+        const n = adj(frame(d).motion);
+        return json({ alt_deg: n.alt_deg, az_deg: n.az_deg });
+      }
       if (p === "/api/settings/mode") { mode = JSON.parse(init.body || "{}").mode === "station" ? "station" : "telescope"; return json({ mode }); }
       return json({ ok: false, error: NOPE });
     }
     if (p === "/api/current") {
-      const c = d.current[Math.floor((_D.now() - t0) / 3000) % d.current.length];
-      return json({ ...c, temp_unit: unit, mode });
+      const c = frame(d), m = { ...adj(c.motion) }; delete m.track;
+      return json({ ...c, motion: m, temp_unit: unit, mode });
     }
+    if (p === "/api/motion") return json(adj(frame(d).motion));
     if (p === "/api/history") {
       const h = q.get("hours"), keys = Object.keys(d.history).map(Number);
       const k = keys.reduce((a, b) => Math.abs(b - h) < Math.abs(a - h) ? b : a);
@@ -185,6 +207,27 @@
   .evlist { list-style: none; padding: 0; margin: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
   .evlist li { padding: 3px 0; border-top: 1px solid var(--line); } .evlist li:first-child { border-top: 0; }
   .evlist time { color: var(--dim); margin-right: 6px; }
+  #scopeCard { grid-column: 1 / -1; }            /* the 3D view needs the whole row */
+  .scgrid { display: grid; gap: 18px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; margin-top: 8px; }
+  @media (max-width: 800px) { .scgrid { grid-template-columns: minmax(0, 1fr); } }
+  .sky3d { position: relative; aspect-ratio: 4 / 3; }
+  .sky3d canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; box-sizing: border-box;
+                  border: 1px solid var(--line); border-radius: 8px; background: var(--bg); touch-action: none; cursor: grab; }
+  .sky3d canvas.dragging { cursor: grabbing; }
+  .s3bar { display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+  .s3bar .vbtn, .s3bar .mbtn { display: flex; gap: 4px; } .s3bar button { font-size: 12px; padding: 3px 8px; }
+  @media (max-width: 520px) { #sc3dNote { display: none; } }
+  .sky3d .ovl { position: absolute; left: 10px; bottom: 8px; right: 10px; font-size: 12px; color: var(--dim); pointer-events: none;
+                font-variant-numeric: tabular-nums; }
+
+  .fix { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-top: 10px; font-size: 13px; }
+  .fix .sl { display: grid; grid-template-columns: 5.2em minmax(0, 1fr) auto; gap: 8px; align-items: center; margin-top: 8px; }
+  .fix .sl input[type=range] { width: 100%; padding: 0; accent-color: var(--accent); }
+  .fix .sl input[type=number] { width: 5.5em; }
+  .fix .seg { margin-bottom: 2px; } .fix .seg button { font-size: 12px; }
+  .fix label { color: var(--dim); } .fix input:disabled { opacity: .45; }
+  .fix .rd { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; } .fix .rd input { width: 8.5em; }
+  #fxDiff { font-variant-numeric: tabular-nums; }
   .addon .zen { margin: 10px 0 0; font-size: 14px; font-variant-numeric: tabular-nums; } .addon .zen .hint { margin: 0; }
   .lt .hint, .tn .hint { color: var(--dim); font-size: 12px; margin: 10px 0 0; }
   .tnnext { font-size: 22px; font-weight: 650; line-height: 1.2; margin: 4px 0 12px; font-variant-numeric: tabular-nums; }
@@ -389,6 +432,49 @@
     </div>
     <div class="card addon" id="scopeCard" hidden>
       <h2>Telescope motion <span id="scopeTag" class="tag">–</span></h2>
+      <div class="scgrid">
+      <div>
+        <div class="s3bar">
+          <div class="mbtn"><span class="seg" id="sc3dMount"><button type="button" data-mount="eq" title="German equatorial mount on a pier, aimed at the pole">Equatorial</button>
+            <button type="button" data-mount="altaz" title="Alt-azimuth mount or Dobsonian">Alt-az</button></span>
+            <button type="button" id="sc3dFlip" title="Show the telescope on the other side of the pier. The view assumes the counterweight hangs below the axis; after tracking past the meridian (before the mount flips) it's the other way.">Flip side</button></div>
+          <div class="vbtn"><button type="button" data-view="side" title="Look from the side, level with the horizon">Side</button>
+            <button type="button" data-view="top" title="Look straight down: a sky chart with north up">Above</button>
+            <button type="button" data-view="reset" title="Back to the standard view (also: double-click)">Reset</button></div>
+        </div>
+        <div class="sky3d">
+          <canvas id="sc3d" aria-label="3D view of the mount and where the telescope points"></canvas>
+          <div class="ovl"><span id="sc3dEq"></span><br><span id="sc3dNote">drag to turn the view</span></div>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button type="button" id="scFixOpen" title="Tell the meter where the telescope really points, if the view is wrong">Correct the pointing…</button>
+          <button type="button" id="scUndo" hidden title="Put back the pointing axis and azimuth alignment from before the last correction, Set zenith or Align">Undo last change</button>
+        </div>
+        <div class="fix" id="scFix" hidden>
+          <div class="seg" id="fxHow"><button type="button" data-how="altaz" aria-pressed="true">Altitude / azimuth</button>
+            <button type="button" data-how="radec" aria-pressed="false">RA / Dec from the mount</button></div>
+          <div id="fxAltAz">
+            <div class="sl"><label for="fxAlt">Altitude</label><input type="range" id="fxAltR" min="-10" max="90" step="0.1">
+              <span><input type="number" id="fxAlt" min="-30" max="90" step="0.1"> °</span></div>
+            <div class="sl"><label for="fxAz">Azimuth</label><input type="range" id="fxAzR" min="0" max="360" step="0.1">
+              <span><input type="number" id="fxAz" min="0" max="360" step="0.1"> °</span></div>
+          </div>
+          <div id="fxRaDec" hidden>
+            <div class="rd"><label>RA <input id="fxRA" placeholder="10:30:40" autocomplete="off"></label>
+              <label>Dec <input id="fxDec" placeholder="+35:53:00" autocomplete="off"></label></div>
+            <p class="hint">Type what the mount (SynScan, N.I.N.A., the hand controller) says it points at. This is
+              worked out into altitude and azimuth from the GPS position and the clock, and kept up to date as the sky turns.</p>
+          </div>
+          <p class="hint" id="fxDiff">Drag the dashed telescope in the view, or use the sliders.</p>
+          <div class="row" style="margin-top:8px"><button type="button" class="primary" id="fxApply">Apply correction</button>
+            <button type="button" id="fxCancel">Cancel</button></div>
+          <p class="hint">The telescope has to be still. Altitude is put right by tilting the meter's pointing axis
+            (so it stays right at other altitudes); azimuth by the compass alignment. For an error of more than about
+            10°, point straight up and use <i>Set zenith</i> instead. <i>Undo last change</i> puts it back.</p>
+        </div>
+        <div id="fxMsg"></div>
+      </div>
+      <div>
       <div class="big"><span id="scAlt">–</span><span class="unit">° altitude</span></div>
       <p class="sub" id="scSub">–</p>
       <dl class="kv">
@@ -403,6 +489,8 @@
       </dl>
       <h3>Recent slews and bumps</h3>
       <ul class="evlist" id="scEvents"><li style="color:var(--dim)">none yet</li></ul>
+      </div>
+      </div>
       <details><summary>Pointing axis and compass</summary>
         <p class="zen" title="The point straight overhead: right ascension = local sidereal time, declination = latitude, from the GPS position and the board's clock. These are coordinates of date (JNow); if your mount software wants J2000 it lands about 0.3° away, which is fine for this">
           Zenith now: <b>RA <span id="zRA">–</span></b> · <b>Dec <span id="zDec">–</span></b><br>
@@ -1018,7 +1106,407 @@ function renderScope(m, pt) {
   $("scSensor").textContent = `${m.sensor}${m.gyro ? " · gyro" : ""}${m.compass ? " · compass" : ""}${m.axis_set ? " · zenith set" : ""}`;
   const ev = m.events || [];
   $("scEvents").innerHTML = ev.length ? ev.slice(0, 6).map(e => `<li>${evText(e)}</li>`).join("") : '<li style="color:var(--dim)">none yet</li>';
+  $("scUndo").hidden = !m.can_undo;
+  s3update(m);
 }
+
+// ---------------------------------------------------------------- telescope 3D view
+// World axes: x east, y north, z up; the sky dome has radius 1 around the telescope's pivot.
+// Drawn by hand on a canvas (orthographic), so the page still needs nothing from the internet.
+const S3_DEF = { yaw: 200, pitch: 26 };
+const S3 = { yaw: S3_DEF.yaw, pitch: S3_DEF.pitch, m: null, pose: null, shown: null, track: [], fix: false,
+             how: "altaz", tgt: null, rd: null, drag: null, raf: 0, geo: null, mount: "eq", flip: false,
+             touched: { alt: false, az: false } };
+try { const v = localStorage.getItem("sqm.mount"); if (v === "eq" || v === "altaz") S3.mount = v; } catch (e) {}
+const R3 = Math.PI / 180;
+const v3dir = (alt, az) => [Math.cos(alt * R3) * Math.sin(az * R3), Math.cos(alt * R3) * Math.cos(az * R3), Math.sin(alt * R3)];
+const v3dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const v3add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+const v3mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+const v3cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const v3norm = a => { const n = Math.hypot(a[0], a[1], a[2]) || 1; return v3mul(a, 1 / n); };
+const angDiff = (a, b) => ((a - b + 540) % 360) - 180;
+const v3altaz = v => [Math.asin(Math.max(-1, Math.min(1, v[2]))) / R3, (Math.atan2(v[0], v[1]) / R3 + 360) % 360];
+
+function s3update(m) {
+  S3.m = m;
+  if (!m || !m.available) return;
+  const azKnown = m.az_deg != null || m.az_magnetic_deg != null;
+  S3.pose = { alt: m.alt_deg, az: azKnown ? (m.az_deg ?? m.az_magnetic_deg) : null, azKnown, stale: m.stale };
+  if (m.track) S3.track = m.track;
+  else {
+    const now = Date.now() / 1000 + clk.off, l = S3.track[S3.track.length - 1];
+    if (!m.stale && (!l || now - l[0] >= 15)) S3.track.push([Math.round(now), m.alt_deg, S3.pose.az]);
+  }
+  if (!S3.shown) S3.shown = { alt: S3.pose.alt, az: S3.pose.az ?? 0 };
+  if (S3.fix && S3.how === "radec") fxFromRaDec();
+  else if (S3.fix && S3.tgt && !S3.drag) {                       // what hasn't been touched follows the telescope
+    const t = S3.touched || {};
+    if (!t.alt || !t.az) fxSet(t.alt ? S3.tgt.alt : S3.pose.alt, t.az ? S3.tgt.az : S3.pose.az, null, true);
+  }
+  if (S3.fix) { $("fxAz").disabled = $("fxAzR").disabled = !(m.can_correct_az ?? azKnown); fxDiff(); }
+  s3kick();
+}
+function s3kick() { if (!S3.raf) S3.raf = requestAnimationFrame(s3frame); }
+function s3frame() {
+  S3.raf = 0;
+  const p = S3.pose, sh = S3.shown;
+  if (!p || !sh) return;
+  const goalAz = p.azKnown ? p.az : (S3.yaw + 90) % 360;   // no azimuth: show it side on
+  const da = p.alt - sh.alt, dz = angDiff(goalAz, sh.az);
+  const done = Math.abs(da) < 0.02 && Math.abs(dz) < 0.02;
+  sh.alt = done ? p.alt : sh.alt + da * 0.2;
+  sh.az = p.azKnown ? ((done ? goalAz : sh.az + dz * 0.2) + 360) % 360 : goalAz;
+  draw3d();
+  if (!done) s3kick();
+}
+
+function s3cam(W, H) {
+  const y = S3.yaw * R3, p = S3.pitch * R3, sp = Math.sin(p), cp = Math.cos(p);
+  const c = [cp * Math.sin(y), cp * Math.cos(y), sp];           // towards the viewer
+  const r = [-Math.cos(y), Math.sin(y), 0];                       // screen right
+  const u = v3cross(c, r);                                        // screen up
+  const top = Math.max(cp, 1.12 * sp - 0.32 * cp) + 0.1, bot = -(1.12 * sp + 0.32 * cp) - 0.08;
+  const k = Math.min(W / 2.55, H / (top - bot));
+  const cx = W / 2, cy = H / 2 + k * (top + bot) / 2;
+  return { c, r, u, k, cx, cy, proj: v => [cx + k * v3dot(v, r), cy - k * v3dot(v, u), v3dot(v, c)] };
+}
+function hull2(pts) {                                             // convex hull, monotone chain
+  const P = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const q of P) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (let i = P.length - 1; i >= 0; i--) { const q = P[i]; while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+function cyl3(p0, p1, R) {                                       // a cylinder from p0 to p1
+  const ax = v3norm(v3add(p1, p0, -1));
+  const a = v3norm(Math.abs(ax[2]) < 0.95 ? v3cross(ax, [0, 0, 1]) : v3cross(ax, [1, 0, 0])), b = v3cross(ax, a);
+  const circ = c0 => Array.from({ length: 24 }, (_, i) => { const t = i / 24 * 2 * Math.PI; return v3add(v3add(c0, a, R * Math.cos(t)), b, R * Math.sin(t)); });
+  return { e0: circ(p0), e1: circ(p1), p0, p1, ax, R };
+}
+function drawCyl(g, P, cam, cy, col, kind, C, stale) {
+  const hl = hull2(cy.e0.concat(cy.e1).map(P));
+  g.beginPath(); hl.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.closePath();
+  if (kind === "ghost") {
+    g.fillStyle = alpha(col, 0.1); g.fill(); g.setLineDash([5, 4]); g.strokeStyle = col; g.lineWidth = 1.5; g.stroke(); g.setLineDash([]);
+    return;
+  }
+  const q0 = P(cy.p0), q1 = P(cy.p1), L = Math.hypot(q1[0] - q0[0], q1[1] - q0[1]), rp = cy.R * cam.k;
+  const base = (stale ? 0.5 : 1) * (document.body.classList.contains("night") ? 0.6 : 1), lo = kind === "weight" ? 0.35 : 0.22, hi = kind === "ota" ? 0.85 : 0.6;
+  if (L > 1) {                                                    // light from one side across the tube
+    const nx = -(q1[1] - q0[1]) / L, ny = (q1[0] - q0[0]) / L, mx = (q0[0] + q1[0]) / 2, my = (q0[1] + q1[1]) / 2;
+    const gr = g.createLinearGradient(mx - nx * rp, my - ny * rp, mx + nx * rp, my + ny * rp);
+    gr.addColorStop(0, alpha(col, lo * base)); gr.addColorStop(0.35, alpha(col, hi * base)); gr.addColorStop(1, alpha(col, lo * 0.7 * base));
+    g.fillStyle = gr;
+  } else g.fillStyle = alpha(col, (lo + hi) / 2 * base);
+  const shade = g.fillStyle; g.fillStyle = C.bg; g.fill(); g.fillStyle = shade;   // solid, not see-through
+  g.fill(); g.strokeStyle = alpha(col, 0.55 * base); g.lineWidth = 1; g.stroke();
+  const far = v3dot(cy.ax, cam.c) > 0;                            // the end that faces the viewer
+  const end = (far ? cy.e1 : cy.e0).map(P);
+  g.beginPath(); end.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.closePath();
+  if (kind === "ota" && far) { g.fillStyle = C.bg; g.fill(); g.strokeStyle = C.acc; g.lineWidth = 1.3; g.stroke(); }   // the aperture
+  else { g.fillStyle = C.bg; g.fill(); g.fillStyle = alpha(col, (hi - 0.1) * base); g.fill(); g.strokeStyle = alpha(col, 0.6 * base); g.lineWidth = 1; g.stroke(); }
+}
+// German equatorial mount for a pointing direction: the polar axis aims at the pole, the
+// declination axis is at right angles to it and to the telescope, the telescope sits on one end
+// and the counterweight on the other. Normally the side keeps the counterweight below the
+// axis; S3.flip puts it on the other side (tracking past the meridian before the flip).
+function eqPose(d, flip) {
+  const lat = clk.lat, P = v3dir(Math.abs(lat), lat >= 0 ? 0 : 180);
+  let D = v3cross(P, d);
+  if (Math.hypot(D[0], D[1], D[2]) < 1e-3) D = v3cross(P, [0, 0, 1]);
+  D = v3norm(D);
+  let s = D[2] >= 0 ? 1 : -1;
+  if (flip) s = -s;
+  const head = [0, 0, -0.06], Q = v3add(head, P, 0.12), O = v3add(Q, D, 0.17 * s);
+  const Pn = v3dir(lat, 0);                                        // the north celestial pole, up or not
+  const dec = Math.asin(Math.max(-1, Math.min(1, v3dot(d, Pn)))) / R3;
+  const m0 = v3norm(v3cross(v3cross(Pn, [0, 0, 1]), Pn)), w = v3cross(m0, Pn);   // meridian and west on the equator
+  const ha = ((Math.atan2(v3dot(d, w), v3dot(d, m0)) / R3 / 15) + 48) % 24;
+  return { P, D, s, head, Q, O, dec, ha: ha > 12 ? ha - 24 : ha };
+}
+
+function draw3d() {
+  const cv = $("sc3d");
+  if (!cv || $("scopeCard").hidden) return;
+  const W = cv.clientWidth, H = cv.clientHeight;
+  if (!W || !H) return;
+  const dpr = window.devicePixelRatio || 1;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const C = { text: cssv("--text"), dim: cssv("--dim"), line: cssv("--line"), acc: cssv("--accent"),
+              warn: cssv("--warn"), good: cssv("--good"), bg: cssv("--bg"), panel: cssv("--panel") };
+  const cam = s3cam(W, H), P = cam.proj; S3.geo = cam;
+  const poly = (pts, close) => { g.beginPath(); pts.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); if (close) g.closePath(); };
+  const ring = (z, rad, n = 96) => Array.from({ length: n }, (_, i) => { const a = i / n * 2 * Math.PI; return [rad * Math.sin(a), rad * Math.cos(a), z]; });
+  const arc = (fn, n) => Array.from({ length: n + 1 }, (_, i) => fn(i / n));
+  // a line over the dome: the far side faint, the near side stronger
+  const dome = (pts3, col, w, dash, aBack, aFront) => {
+    const q = pts3.map(v => v && P(v));
+    for (const [front, a] of [[false, aBack], [true, aFront]]) {
+      g.beginPath();
+      for (let i = 1; i < q.length; i++) if (q[i - 1] && q[i] && (q[i - 1][2] + q[i][2] > 0) === front) { g.moveTo(q[i - 1][0], q[i - 1][1]); g.lineTo(q[i][0], q[i][1]); }
+      g.strokeStyle = alpha(col, a); g.lineWidth = w; g.setLineDash(dash || []); g.stroke();
+    }
+    g.setLineDash([]);
+  };
+  const GZ = -0.32, GR = 1.12;
+  // ground and its spokes
+  poly(ring(GZ, GR).map(P), true); g.fillStyle = alpha(C.line, 0.5); g.fill();
+  g.strokeStyle = C.line; g.lineWidth = 1; g.stroke();
+  for (let a = 0; a < 360; a += 30) {
+    const q0 = P([0, 0, GZ]), q1 = P([GR * Math.sin(a * R3), GR * Math.cos(a * R3), GZ]);
+    g.beginPath(); g.moveTo(q0[0], q0[1]); g.lineTo(q1[0], q1[1]);
+    g.strokeStyle = alpha(C.dim, a % 90 ? 0.12 : 0.3); g.stroke();
+  }
+  // the sky: horizon, altitude rings, the zenith zone where sky readings count, meridians
+  const zr = arc(t => v3dir(75, t * 360), 72);
+  poly(zr.map(P), true); g.fillStyle = alpha(C.good, 0.07); g.fill();
+  dome(zr, C.good, 1, [2, 3], 0.25, 0.55);
+  for (const az of [0, 45, 90, 135, 180, 225, 270, 315]) dome(arc(t => v3dir(t * 90, az), 24), C.dim, 1, null, 0.1, 0.25);
+  for (const alt of [30, 60]) dome(arc(t => v3dir(alt, t * 360), 96), C.dim, 1, [3, 4], 0.15, 0.35);
+  dome(arc(t => v3dir(0, t * 360), 120), C.dim, 1.5, null, 0.45, 0.9);
+  dome(arc(t => v3dir(t * 180 <= 90 ? t * 180 : 180 - t * 180, t * 180 <= 90 ? 0 : 180), 90), C.acc, 1, null, 0.2, 0.45);   // meridian
+  if (S3.mount === "eq" && clk.lat != null) {
+    const Pp = v3dir(Math.abs(clk.lat), clk.lat >= 0 ? 0 : 180), m0 = v3cross(v3cross(Pp, [0, 0, 1]), Pp), e0 = v3norm(v3cross(Pp, m0));
+    const eqv = arc(t => { const a = t * 2 * Math.PI; return v3add(v3mul(v3norm(m0), Math.cos(a)), e0, Math.sin(a)); }, 120).map(v => v[2] >= -0.005 ? v : null);
+    dome(eqv, C.warn, 1, [6, 3], 0.2, 0.5);                                                    // celestial equator
+    const pq = P(Pp); g.beginPath(); g.arc(pq[0], pq[1], 3.5, 0, 2 * Math.PI); g.strokeStyle = alpha(C.warn, 0.8); g.lineWidth = 1.2; g.stroke();
+    g.font = "11px system-ui, sans-serif"; g.textAlign = "left"; g.textBaseline = "middle"; g.fillStyle = alpha(C.warn, 0.8);
+    g.fillText(clk.lat >= 0 ? "NCP" : "SCP", pq[0] + 6, pq[1]);
+  }
+  g.font = "600 12px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+  for (const [lab, az] of [["N", 0], ["E", 90], ["S", 180], ["W", 270]]) {
+    const q = P(v3mul(v3dir(0, az), 1.09));
+    g.fillStyle = alpha(lab === "N" ? C.acc : C.dim, q[2] > -0.3 ? 1 : 0.55); g.fillText(lab, q[0], q[1]);
+  }
+  const p = S3.pose, sh = S3.shown;
+  let note = "drag to turn the view · trail: the last 30 minutes";
+  if (!p || !sh) { $("sc3dNote").textContent = "waiting for the accelerometer"; return; }
+  // trail of the last half hour
+  const now = Date.now() / 1000 + clk.off, tr = S3.track.filter(t => t[2] != null && now - t[0] < 1800);
+  for (let i = 1; i < tr.length; i++) {
+    if (tr[i][0] - tr[i - 1][0] > 300) continue;
+    const q0 = P(v3dir(tr[i - 1][1], tr[i - 1][2])), q1 = P(v3dir(tr[i][1], tr[i][2]));
+    g.beginPath(); g.moveTo(q0[0], q0[1]); g.lineTo(q1[0], q1[1]);
+    g.strokeStyle = alpha(C.acc, 0.12 + 0.5 * (1 - (now - tr[i][0]) / 1800)); g.lineWidth = 2; g.stroke();
+  }
+  // the mount and telescope, as solids shaded like cylinders, nearest drawn last
+  const eq = S3.mount === "eq" && p.azKnown && clk.lat != null;
+  const parts = [];
+  const cyl = (p0, p1, R, col, kind) => parts.push({ c: cyl3(p0, p1, R), col, kind, dep: v3dot(v3mul(v3add(p0, p1), 0.5), cam.c) });
+  const d = v3dir(sh.alt, sh.az);
+  let pose = null, otaFront;
+  if (eq) {
+    pose = eqPose(d, S3.flip);
+    cyl([0, 0, GZ], v3add(pose.head, [0, 0, -0.03]), 0.08, C.dim, "mount");                      // pier
+    cyl(v3add(pose.head, pose.P, -0.13), v3add(pose.Q, pose.P, 0.04), 0.07, C.dim, "mount");      // RA axis
+    cyl(v3add(pose.Q, pose.D, 0.07 * pose.s), v3add(pose.Q, pose.D, -0.17 * pose.s), 0.056, C.dim, "mount");  // Dec axis
+    cyl(v3add(pose.Q, pose.D, -0.17 * pose.s), v3add(pose.Q, pose.D, -0.64 * pose.s), 0.016, C.dim, "mount");  // counterweight shaft
+    cyl(v3add(pose.Q, pose.D, -0.46 * pose.s), v3add(pose.Q, pose.D, -0.57 * pose.s), 0.095, C.dim, "weight");
+    cyl(v3add(pose.O, d, -0.4), v3add(pose.O, d, 0.62), 0.09, C.text, "ota");
+    otaFront = v3add(pose.O, d, 0.62);
+  } else {
+    const piv = [0, 0, -0.14], e = [Math.cos(sh.az * R3), -Math.sin(sh.az * R3), 0];
+    for (const a of [30, 150, 270]) cyl(piv, [0.34 * Math.sin(a * R3), 0.34 * Math.cos(a * R3), GZ], 0.016, C.dim, "mount");
+    cyl(v3add(piv, [0, 0, -0.04]), v3add(piv, [0, 0, 0.01]), 0.13, C.dim, "mount");
+    for (const sg of [-1, 1]) cyl(v3add(piv, e, 0.125 * sg), v3mul(e, 0.125 * sg), 0.024, C.dim, "mount");
+    cyl(v3mul(d, -0.36), v3mul(d, 0.62), 0.09, C.text, "ota");
+    otaFront = v3mul(d, 0.62);
+  }
+  parts.sort((x, y) => x.dep - y.dep);
+  for (const pt of parts) drawCyl(g, P, cam, pt.c, pt.col, pt.kind, C, p.stale);
+  const label = (q, txt, col) => {
+    g.font = "12px system-ui, sans-serif"; g.textAlign = q[0] > W - 90 ? "right" : "left"; g.textBaseline = "bottom";
+    g.fillStyle = col; g.fillText(txt, q[0] + (q[0] > W - 90 ? -8 : 8), q[1] - 6);
+  };
+  if (!p.azKnown) {                                               // altitude only: it's somewhere on this ring
+    dome(arc(t => v3dir(p.alt, t * 360), 96), C.warn, 1.5, [4, 4], 0.35, 0.8);
+    note = "no azimuth yet: the telescope is somewhere on the dashed ring" + (S3.mount === "eq" ? " (the mount shows once it has one)" : "");
+  } else if (S3.mount === "eq" && clk.lat == null) note = "the equatorial mount needs the location";
+  const tip = P(d), fq = P(otaFront);
+  g.beginPath(); g.moveTo(fq[0], fq[1]); g.lineTo(tip[0], tip[1]); g.setLineDash([3, 3]); g.strokeStyle = alpha(C.acc, 0.8); g.lineWidth = 1.2; g.stroke(); g.setLineDash([]);
+  if (p.azKnown) {
+    g.beginPath(); g.arc(tip[0], tip[1], 4.5, 0, 2 * Math.PI); g.fillStyle = C.acc; g.fill();
+    label(tip, `${p.alt.toFixed(1)}° · ${p.az.toFixed(1)}°`, C.text);
+  }
+  if (S3.fix && S3.tgt) {
+    const gd = v3dir(S3.tgt.alt, S3.tgt.az ?? sh.az);
+    if (eq) { const gp = eqPose(gd, S3.flip); drawCyl(g, P, cam, cyl3(v3add(gp.O, gd, -0.4), v3add(gp.O, gd, 0.62), 0.09), C.warn, "ghost", C); }
+    else drawCyl(g, P, cam, cyl3(v3mul(gd, -0.36), v3mul(gd, 0.62), 0.09), C.warn, "ghost", C);
+    const gq = P(gd);
+    g.beginPath(); g.arc(gq[0], gq[1], 8, 0, 2 * Math.PI); g.strokeStyle = C.warn; g.lineWidth = 2; g.stroke();
+    label(gq, `${S3.tgt.alt.toFixed(1)}°` + (S3.tgt.az != null ? ` · ${S3.tgt.az.toFixed(1)}°` : ""), C.warn);
+    note = "drag the dashed telescope (or tap the sky) to where it really points";
+  }
+  // hour angle, declination and pier side, the way the mount sees it
+  $("sc3dEq").textContent = pose ? `HA ${pose.ha >= 0 ? "+" : "−"}${hms(Math.abs(pose.ha)).slice(0, 5)} · Dec ${dms(pose.dec)} · ` +
+    `telescope ${pose.O[0] >= 0 ? "east" : "west"} of the pier, counterweight ${-pose.D[2] * pose.s < -0.17 ? "down" : -pose.D[2] * pose.s > 0.17 ? "up" : "about level"}` : "";
+  if (p.stale) note = "no recent reading";
+  $("sc3dNote").textContent = note;
+}
+
+// dragging: turns the view, or moves the correction target when it starts on it
+function s3pick(x, y) {
+  const c = S3.geo; if (!c) return null;
+  const X = (x - c.cx) / c.k, Y = -(y - c.cy) / c.k, base = v3add(v3mul(c.r, X), c.u, Y), q = 1 - X * X - Y * Y;
+  let v;
+  if (q >= 0) {
+    const f = v3add(base, c.c, Math.sqrt(q)), b = v3add(base, c.c, -Math.sqrt(q));
+    v = f[2] >= 0 ? f : b[2] >= 0 ? b : [f[0], f[1], 0];
+  } else v = [base[0], base[1], Math.max(0, base[2])];
+  return v3altaz(v3norm(v));
+}
+{
+  const cv = $("sc3d");
+  const at = ev => { const b = cv.getBoundingClientRect(); return [ev.clientX - b.left, ev.clientY - b.top]; };
+  cv.addEventListener("pointerdown", ev => {
+    const [x, y] = at(ev);
+    let mode = "orbit";
+    if (S3.fix && S3.tgt && S3.geo && S3.shown) {
+      const q = S3.geo.proj(v3dir(S3.tgt.alt, S3.tgt.az ?? S3.shown.az));
+      if (Math.hypot(q[0] - x, q[1] - y) < 24) mode = "ghost";
+    }
+    S3.drag = { mode, x, y, x0: x, y0: y, moved: false };
+    cv.setPointerCapture(ev.pointerId); cv.classList.add("dragging");
+  });
+  cv.addEventListener("pointermove", ev => {
+    const dr = S3.drag; if (!dr) return;
+    const [x, y] = at(ev);
+    if (Math.hypot(x - dr.x0, y - dr.y0) > 4) dr.moved = true;
+    if (dr.mode === "orbit") {
+      S3.yaw = (S3.yaw + (x - dr.x) * 0.45 + 360) % 360;
+      S3.pitch = Math.max(3, Math.min(90, S3.pitch + (y - dr.y) * 0.35));
+    } else fxPick(x, y);
+    dr.x = x; dr.y = y; draw3d();
+  });
+  const end = ev => {
+    const dr = S3.drag; if (!dr) return;
+    if (S3.fix && !dr.moved && dr.mode === "orbit") { const [x, y] = at(ev); fxPick(x, y); }
+    S3.drag = null; cv.classList.remove("dragging"); draw3d();
+  };
+  cv.addEventListener("pointerup", end); cv.addEventListener("pointercancel", end);
+  cv.addEventListener("dblclick", () => { S3.yaw = S3_DEF.yaw; S3.pitch = S3_DEF.pitch; draw3d(); });
+  for (const b of document.querySelectorAll("#scopeCard .vbtn button")) b.onclick = () => {
+    const v = b.dataset.view;
+    if (v === "side") S3.pitch = 4; else if (v === "top") { S3.pitch = 90; S3.yaw = 180; }
+    else { S3.yaw = S3_DEF.yaw; S3.pitch = S3_DEF.pitch; }
+    draw3d();
+  };
+  if (window.ResizeObserver) new ResizeObserver(() => draw3d()).observe(cv);
+  const showMount = () => {
+    for (const b of document.querySelectorAll("#sc3dMount button")) b.setAttribute("aria-pressed", String(b.dataset.mount === S3.mount));
+    $("sc3dFlip").hidden = S3.mount !== "eq";
+  };
+  for (const b of document.querySelectorAll("#sc3dMount button")) b.onclick = () => {
+    S3.mount = b.dataset.mount; try { localStorage.setItem("sqm.mount", S3.mount); } catch (e) {}
+    showMount(); draw3d();
+  };
+  $("sc3dFlip").onclick = () => { S3.flip = !S3.flip; $("sc3dFlip").setAttribute("aria-pressed", String(S3.flip)); draw3d(); };
+  showMount();
+}
+
+// ---------------------------------------------------------------- correcting the pointing
+function fxMsg(text, cls) { $("fxMsg").textContent = text; $("fxMsg").className = cls || ""; }
+function fxSet(alt, az, from, follow) {
+  if (!follow) S3.touched = { alt: S3.touched.alt || from == null || /Alt/.test(from), az: S3.touched.az || from == null || /Az/.test(from) };
+  alt = Math.max(-30, Math.min(90, alt));
+  S3.tgt = { alt, az: S3.pose && S3.pose.azKnown && az != null ? (az + 360) % 360 : null };
+  if (from !== "fxAlt") $("fxAlt").value = alt.toFixed(1);
+  if (from !== "fxAltR") $("fxAltR").value = alt.toFixed(1);
+  if (S3.tgt.az != null) {
+    if (from !== "fxAz") $("fxAz").value = S3.tgt.az.toFixed(1);
+    if (from !== "fxAzR") $("fxAzR").value = S3.tgt.az.toFixed(1);
+  }
+  fxDiff(); s3kick();
+}
+function fxDiff() {
+  const p = S3.pose, t = S3.tgt; if (!p || !t) return;
+  const da = t.alt - p.alt, dz = t.az != null && p.az != null ? angDiff(t.az, p.az) : null;
+  const f = v => (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(1) + "°";
+  $("fxDiff").textContent = `Change: altitude ${f(da)}` + (dz != null ? `, azimuth ${f(dz)}` : p.azKnown ? "" : " (no azimuth to correct yet)") +
+    (Math.abs(da) > 10 ? ". That's a lot: Set zenith is the better fix for this." : "");
+}
+function fxPick(x, y) {
+  const r = s3pick(x, y); if (!r) return;
+  if (S3.how === "radec") setHow("altaz");
+  fxSet(r[0], S3.pose && S3.pose.azKnown ? r[1] : null);
+}
+function parseSex(s) {
+  s = String(s || "").trim().replace(/[−–]/g, "-").replace(/[hdms°′'″":]/gi, " ").trim();
+  if (!s) return null;
+  const neg = s.startsWith("-"), parts = s.replace(/^[+-]/, "").trim().split(/\s+/).map(Number);
+  if (!parts.length || parts.length > 3 || parts.some(v => !isFinite(v))) return null;
+  const v = parts[0] + (parts[1] || 0) / 60 + (parts[2] || 0) / 3600;
+  return neg ? -v : v;
+}
+function fxFromRaDec() {
+  const ra = parseSex($("fxRA").value), dec = parseSex($("fxDec").value);
+  if (ra == null || dec == null || ra < 0 || ra >= 24 || Math.abs(dec) > 90) { $("fxDiff").textContent = "Type the RA (hours) and Dec (degrees), for example 10:30:40 and +35:53:00."; S3.tgt = null; draw3d(); return; }
+  if (clk.lon == null || clk.lat == null) { $("fxDiff").textContent = "This needs the location (GPS fix or ZIP code)."; return; }
+  const t = Date.now() / 1000 + clk.off, H = (lstHours(t, clk.lon) - ra) * 15 * R3, d = dec * R3, f = clk.lat * R3;
+  const E = -Math.cos(d) * Math.sin(H), N = Math.sin(d) * Math.cos(f) - Math.cos(d) * Math.cos(H) * Math.sin(f),
+        U = Math.sin(d) * Math.sin(f) + Math.cos(d) * Math.cos(H) * Math.cos(f);
+  const [alt, az] = v3altaz([E, N, U]);
+  if (alt < -5) { $("fxDiff").textContent = `That's ${(-alt).toFixed(0)}° below the horizon now: check the coordinates.`; S3.tgt = null; draw3d(); return; }
+  fxSet(alt, az);
+}
+function setHow(h) {
+  S3.how = h;
+  for (const b of document.querySelectorAll("#fxHow button")) b.setAttribute("aria-pressed", String(b.dataset.how === h));
+  $("fxAltAz").hidden = h !== "altaz"; $("fxRaDec").hidden = h !== "radec";
+  if (h === "radec") fxFromRaDec();
+}
+function fxOpen(open) {
+  S3.fix = open; $("scFix").hidden = !open;
+  $("scFixOpen").textContent = open ? "Close correction" : "Correct the pointing…";
+  $("scFixOpen").setAttribute("aria-expanded", String(open));
+  if (open && S3.pose) {
+    fxMsg("");
+    const azOk = S3.m.can_correct_az ?? S3.pose.azKnown;
+    $("fxAz").disabled = $("fxAzR").disabled = !azOk;
+    if (!azOk) $("fxAz").value = $("fxAzR").value = "";
+    setHow("altaz");
+    fxSet(S3.pose.alt, S3.pose.az, null, true);
+    S3.touched = { alt: false, az: false };
+  }
+  s3kick();
+}
+$("scFixOpen").onclick = () => fxOpen(!S3.fix);
+$("fxCancel").onclick = () => fxOpen(false);
+for (const b of document.querySelectorAll("#fxHow button")) b.onclick = () => setHow(b.dataset.how);
+for (const id of ["fxAlt", "fxAltR"]) $(id).oninput = () => { const v = parseFloat($(id).value); if (isFinite(v)) fxSet(v, S3.tgt ? S3.tgt.az : null, id); };
+for (const id of ["fxAz", "fxAzR"]) $(id).oninput = () => { const v = parseFloat($(id).value); if (isFinite(v) && S3.tgt) fxSet(S3.tgt.alt, v, id); };
+$("fxRA").oninput = $("fxDec").oninput = fxFromRaDec;
+$("fxApply").onclick = async () => {
+  const p = S3.pose, t = S3.tgt;
+  if (!p || !t) return fxMsg("Set where the telescope points first.", "err");
+  const body = {};
+  if (S3.touched.alt && Math.abs(t.alt - p.alt) >= 0.05) body.alt = +t.alt.toFixed(2);
+  if (S3.touched.az && t.az != null && p.az != null && Math.abs(angDiff(t.az, p.az)) >= 0.05) body.az = +t.az.toFixed(2);
+  if (!Object.keys(body).length) return fxMsg("That's where it already points: nothing to change.", "ok");
+  try {
+    const r = await api("/api/motion/correct", body);
+    fxOpen(false);
+    fxMsg(`Corrected: the telescope now reads ${r.alt_deg.toFixed(1)}° altitude` +
+          (r.az_deg != null ? `, ${r.az_deg.toFixed(1)}° azimuth` : "") + ". Undo last change puts it back.", "ok");
+    scopePoll(true);
+  } catch (e) { fxMsg(e.message, "err"); }
+};
+$("scUndo").onclick = async () => {
+  try { await api("/api/motion/correct", { undo: true }); fxMsg("Put back the pointing from before the last change.", "ok"); scopePoll(true); }
+  catch (e) { fxMsg(e.message, "err"); }
+};
+// faster updates for the 3D view while the card is on screen
+let scopeBusy = false;
+async function scopePoll(force) {
+  if (scopeBusy || (!force && (document.hidden || MODE === "station" || !lastMotion || !lastMotion.available))) return;
+  scopeBusy = true;
+  try { renderScope(await api("/api/motion"), lastPointing); } catch (e) {} finally { scopeBusy = false; }
+}
+setInterval(scopePoll, 1000);
 async function scAct(path, body, done) {
   try { const r = await api(path, body || {}); $("scMsg").textContent = done; $("scMsg").className = "ok"; refresh(); return r; }
   catch (e) { $("scMsg").textContent = e.message; $("scMsg").className = "err"; }
