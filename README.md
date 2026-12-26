@@ -400,8 +400,13 @@ the telescope, along with the horizon, the meridian, the celestial equator, the 
 zone where sky readings count, and a trail of where it has pointed over the last 30 minutes.
 Below the view it gives the hour angle, the declination, and which side of the pier the telescope is on.
 Drag to turn the view (double-click or **Reset** to go back); **Side** and **Above** jump to
-those views; **Alt-az** swaps in a fork mount on a tripod (each browser remembers the choice).
-The model assumes the counterweight hangs below the axis, as it does after a GoTo; after
+those views; **Alt-az** swaps in a fork mount on a tripod.
+**Model…** sets the sizes so it looks like your rig: pick a telescope (80 mm or 120–130 mm
+refractor, 8″ or 11″ SCT, 8″ Newtonian, 8″ RC) or type the tube length and diameter, the rings
+(saddle to tube), the distance from the RA axis to the saddle, the mount head's width and the
+counterweight shaft, in millimetres. The telescope sits as far out from the RA axis as on the
+real mount, and the whole model is scaled to fit the sky dome. The model and the mount type are
+saved on the board, so every device shows the same. The model assumes the counterweight hangs below the axis, as it does after a GoTo; after
 tracking past the meridian, before the mount flips, press **Flip side**. Without an azimuth
 (the compass still learning, or an accelerometer with no compass) it shows the altitude as a
 ring on the sky.

@@ -24,6 +24,8 @@ calibration (zero point, offset, dark), keeps history, logs CSV, and serves:
   POST /api/motion/zenith         {}  the telescope (or meter) points straight up now: use this as the axis
   POST /api/motion/zenith/reset   back to the board's own +Z axis
   POST /api/motion/align          {"az": 182.5}  true azimuth the telescope points at now; {"clear": true} to drop
+  POST /api/settings/scope3d     {"mount": "eq", "ota_len_mm": 560, "ota_d_mm": 95, "rings_mm": 30, "saddle_mm": 150,
+                                  "head_mm": 110, "cw_mm": 330}  the Telescope card's 3D model (any of these)
   POST /api/motion/correct        {"alt": 41.2, "az": 182.5}  where the telescope really points now (either one);
                                   tilts the pointing axis and / or sets the azimuth alignment. {"undo": true}
                                   puts back the axis and alignment from before the last zenith / align / correct
@@ -769,6 +771,7 @@ def view_motion(track=False):
     site = current_site()
     now = wallclock()
     v = MOTION.view(now, motion_cfg(), site=site, lst_deg=lst_deg(site[1], now) if site else None, track=track)
+    v["model"] = settings.get("scope3d") or {}
     return v
 
 def view_hardware():
@@ -1426,6 +1429,31 @@ def act_mode(body):
     save_settings()
     return {"mode": m}
 
+SCOPE3D_LIMITS = {"ota_len_mm": (150, 2500), "ota_d_mm": (40, 500), "rings_mm": (0, 300), "saddle_mm": (40, 600),
+                  "head_mm": (60, 400), "cw_mm": (100, 1000)}
+
+def act_scope_model(body):
+    """The 3D view's mount and telescope (sizes in mm), shared by every device."""
+    m = dict(settings.get("scope3d") or {})
+    if "mount" in body:
+        if body["mount"] not in ("eq", "altaz"):
+            raise ValueError("mount must be eq or altaz")
+        m["mount"] = body["mount"]
+    if "preset" in body:
+        m["preset"] = re.sub(r"[^a-z0-9_-]", "", str(body["preset"]).lower())[:24]
+    for k, (lo, hi) in SCOPE3D_LIMITS.items():
+        if k in body:
+            try:
+                v = float(body[k])
+            except (TypeError, ValueError):
+                raise ValueError(f"{k} must be a number of millimetres")
+            if not (math.isfinite(v) and lo <= v <= hi):
+                raise ValueError(f"{k} must be from {lo} to {hi} mm")
+            m[k] = round(v)
+    settings["scope3d"] = m
+    save_settings()
+    return {"model": m}
+
 def act_logs_delete(body):
     names = body.get("names")
     if not isinstance(names, list) or not names:
@@ -2058,6 +2086,7 @@ ACTIONS = {"/api/calibration/reference": act_reference,
            "/api/motion/compass/reset": act_motion_compass_reset,
            "/api/settings/units": act_units,
            "/api/settings/mode": act_mode,
+           "/api/settings/scope3d": act_scope_model,
            "/api/settings/weather": act_weather,
            "/api/settings/alert": act_alert_settings,
            "/api/logs/delete": act_logs_delete,
