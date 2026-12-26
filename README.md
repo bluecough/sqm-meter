@@ -234,8 +234,10 @@ web page lists what it found (hover for the addresses), and `/api/hardware` give
 
 The daughter board's NEO-M8N GPS speaks the same 9600-baud NMEA as the NEO-7M (with `GN`
 sentences for the combined GPS, GLONASS and Galileo fix), so nothing changes for it. The v2
-board connects by a 7-wire harness: see `pcb/README.md` on the `custom-board` branch. The
-header bus runs at 100 kHz because the MLX90614 can't go faster.
+board connects either by a 7-wire harness to the header pins, or more simply by a Qwiic cable
+from its Qwiic socket (J4) to the Modulino Thermo's spare socket plus three wires for the GPS
+(D0, D1, D2): see `pcb/README.md` on the `custom-board` branch. The sketch finds the sensors on
+whichever bus they're on. Both buses run at 100 kHz because the MLX90614 can't go faster.
 
 ### Cloud sensor (MLX90614)
 

@@ -13,7 +13,9 @@
 //     Modulino Thermo             V0.5+: GXHT30C at 0x45 (0x44 if SJ1 closed), SHT3x commands;
 //                                 older: HS3003 at 0x44
 //     and, chained from it, a BMP388 / BMP390 breakout, a SparkFun Qwiic MLX90614 or a Qwiic
-//     accelerometer: each is looked for on both buses.
+//     accelerometer, or the whole daughter board through its Qwiic socket J4 (then only the
+//     GPS needs wires, to D0 / D1 / D2). Every I2C part, the TSL2591 too, is looked for on both
+//     buses, and both run at 100 kHz.
 //   Serial1 = GPS (NEO-7M breakout or the board's NEO-M8N), 9600 baud NMEA, TX -> D0, RX <- D1.
 //
 // Pushes readings to the Linux side with Bridge.notify(); main.py does the calibration and the
@@ -23,7 +25,6 @@
 #include <Wire.h>
 #include <math.h>
 
-#define TSL_BUS  Wire          // change to Wire1 if your TSL2591 is on the Qwiic chain
 #define ENV_BUS  Wire1         // Modulino Thermo via Qwiic
 #define TSL_ADDR 0x29
 #define TSL_CMD  0xA0          // command bit + normal transaction
@@ -75,19 +76,21 @@ TwoWire *const BUSES[] = {&Wire, &Wire1};
 const char *busName(TwoWire *b) { return b == &Wire ? "header" : "qwiic"; }
 
 // ---------------------------------------------------------------- TSL2591
+TwoWire *tslBus = &Wire;                // whichever bus the TSL2591 answered on
+
 bool tslWrite(uint8_t reg, uint8_t val) {
-  TSL_BUS.beginTransmission(TSL_ADDR);
-  TSL_BUS.write(TSL_CMD | reg);
-  TSL_BUS.write(val);
-  return TSL_BUS.endTransmission() == 0;
+  tslBus->beginTransmission(TSL_ADDR);
+  tslBus->write(TSL_CMD | reg);
+  tslBus->write(val);
+  return tslBus->endTransmission() == 0;
 }
 
 bool tslRead(uint8_t reg, uint8_t *buf, uint8_t n) {
-  TSL_BUS.beginTransmission(TSL_ADDR);
-  TSL_BUS.write(TSL_CMD | reg);
-  if (TSL_BUS.endTransmission() != 0) return false;
-  if (TSL_BUS.requestFrom((uint8_t)TSL_ADDR, n) != n) return false;
-  for (uint8_t i = 0; i < n; i++) buf[i] = TSL_BUS.read();
+  tslBus->beginTransmission(TSL_ADDR);
+  tslBus->write(TSL_CMD | reg);
+  if (tslBus->endTransmission() != 0) return false;
+  if (tslBus->requestFrom((uint8_t)TSL_ADDR, n) != n) return false;
+  for (uint8_t i = 0; i < n; i++) buf[i] = tslBus->read();
   return true;
 }
 
@@ -96,12 +99,17 @@ void tslApply() {
   discardNext = true;
 }
 
-bool tslInit() {
-  uint8_t id;
-  if (!tslRead(0x12, &id, 1) || id != 0x50) return false;
-  tslWrite(0x00, 0x03);                             // ENABLE: PON | AEN
-  tslApply();
-  return true;
+bool tslInit() {                                  // header bus first, then the Qwiic chain
+  for (TwoWire *bus : BUSES) {
+    tslBus = bus;
+    uint8_t id;
+    if (!tslRead(0x12, &id, 1) || id != 0x50) continue;
+    tslWrite(0x00, 0x03);                           // ENABLE: PON | AEN
+    tslApply();
+    return true;
+  }
+  tslBus = &Wire;
+  return false;
 }
 
 // ---------------------------------------------------------------- Modulino Thermo
@@ -576,7 +584,7 @@ String hex2(uint8_t v) {
 
 void publishHw() {
   String s = "tsl=";
-  if (tslOk) { s += "TSL2591 0x29 "; s += (&TSL_BUS == &Wire) ? "header" : "qwiic"; }
+  if (tslOk) { s += "TSL2591 0x29 "; s += busName(tslBus); }
   else s += "none";
   s += ";env=";
   if (envType == ENV_NONE) s += "none";
@@ -630,8 +638,9 @@ void publishEnv() {
 void setup() {
   Bridge.begin();
   Wire.begin();
-  Wire.setClock(100000);            // the MLX90614 (SMBus) can't go faster; plenty for the rest
   Wire1.begin();
+  Wire.setClock(100000);            // the MLX90614 (SMBus) can't go faster, on either bus;
+  Wire1.setClock(100000);           // plenty for everything else
   GPS_SERIAL.begin(GPS_BAUD);
   tslOk = tslInit();
   envDetect();
