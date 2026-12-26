@@ -25,7 +25,8 @@ calibration (zero point, offset, dark), keeps history, logs CSV, and serves:
   POST /api/motion/zenith/reset   back to the board's own +Z axis
   POST /api/motion/align          {"az": 182.5}  true azimuth the telescope points at now; {"clear": true} to drop
   POST /api/settings/scope3d     {"mount": "eq", "ota_len_mm": 560, "ota_d_mm": 95, "rings_mm": 30, "saddle_mm": 150,
-                                  "head_mm": 110, "cw_mm": 330, "stand": "tripod", "stand_mm": 950}
+                                  "head_mm": 110, "cw_mm": 330, "stand": "pier", "stand_mm": 1000,
+                                  "style": "classic" | "ap" | "harmonic"}  (cw_mm 0: no counterweight)
                                   the Telescope card's 3D model (any of these)
   POST /api/motion/correct        {"alt": 41.2, "az": 182.5}  where the telescope really points now (either one);
                                   tilts the pointing axis and / or sets the azimuth alignment. {"undo": true}
@@ -1436,7 +1437,7 @@ def act_mode(body):
     return {"mode": m}
 
 SCOPE3D_LIMITS = {"ota_len_mm": (150, 2500), "ota_d_mm": (40, 500), "rings_mm": (0, 300), "saddle_mm": (40, 600),
-                  "head_mm": (60, 400), "cw_mm": (100, 1000), "stand_mm": (300, 2000)}
+                  "head_mm": (60, 400), "cw_mm": (0, 1000), "stand_mm": (300, 2000)}
 
 def act_scope_model(body):
     """The 3D view's mount and telescope (sizes in mm), shared by every device."""
@@ -1445,6 +1446,10 @@ def act_scope_model(body):
         if body["mount"] not in ("eq", "altaz"):
             raise ValueError("mount must be eq or altaz")
         m["mount"] = body["mount"]
+    if "style" in body:
+        if body["style"] not in ("classic", "ap", "harmonic"):
+            raise ValueError("style must be classic, ap or harmonic")
+        m["style"] = body["style"]
     if "stand" in body:
         if body["stand"] not in ("tripod", "pier"):
             raise ValueError("stand must be tripod or pier")
