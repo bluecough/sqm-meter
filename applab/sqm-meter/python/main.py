@@ -40,6 +40,8 @@ calibration (zero point, offset, dark), keeps history, logs CSV, and serves:
                                   units = us | metric
                                   (default: the °F / °C choice on the web page)
   POST /api/settings/units        {"unit": "C"}   temperature units for the page and Siri
+  POST /api/settings/mode         {"mode": "telescope"}   "station" (fixed, looking up) or "telescope"
+                                  (riding on a telescope: the page shows the Telescope motion card)
   POST /api/settings/weather      {"enabled": false}  stop the Open-Meteo lookup
   GET  /api/alert                 clear-sky alert: settings (no password), tonight's verdict, last sent
   POST /api/settings/alert        {"enabled", "mqtt", "host", "port", "user", "password", "topic",
@@ -132,6 +134,7 @@ SETTING_DEFAULTS = {"retention_days": 0,
                     "manual": None,                                  # {zip, place, lat, lon} fallback
                     "ntp_server": "pool.ntp.org",
                     "temp_unit": "F",                                # web page and Siri: "F" or "C"
+                    "mode": "station",                               # "station" or "telescope" (shows the motion card)
                     "weather_lookup": True,                          # ask Open-Meteo about rain
                     "alert": None,                                   # clear-sky MQTT alert (see ALERT_DEFAULTS)
                     "cloud": None,                                   # cloud sensor limits (see cloud.DEFAULTS)
@@ -1412,6 +1415,14 @@ def act_units(body):
     save_settings()
     return {"temp_unit": u}
 
+def act_mode(body):
+    m = str(body.get("mode", "")).lower()
+    if m not in ("station", "telescope"):
+        raise ValueError("mode must be station or telescope")
+    settings["mode"] = m
+    save_settings()
+    return {"mode": m}
+
 def act_logs_delete(body):
     names = body.get("names")
     if not isinstance(names, list) or not names:
@@ -2000,6 +2011,7 @@ ACTIONS = {"/api/calibration/reference": act_reference,
            "/api/motion/align": act_motion_align,
            "/api/motion/compass/reset": act_motion_compass_reset,
            "/api/settings/units": act_units,
+           "/api/settings/mode": act_mode,
            "/api/settings/weather": act_weather,
            "/api/settings/alert": act_alert_settings,
            "/api/logs/delete": act_logs_delete,
@@ -2182,7 +2194,7 @@ def view_current():
             "cloud": view_cloud(), "motion": view_motion(), "hardware": view_hardware(),
             "calibration": cal_summary(), "utc": utc(),
             "time": CLOCK.status(), "location": site_view(),
-            "temp_unit": settings.get("temp_unit", "F"),
+            "temp_unit": settings.get("temp_unit", "F"), "mode": settings.get("mode", "station"),
             "sky": (sky_state() or {}).get("now"),
             "services": {"alpaca_port": ALPACA_PORT, "nmea_tcp_port": NMEA_PORT}}
 

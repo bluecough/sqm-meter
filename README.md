@@ -266,7 +266,10 @@ as cloud; the card says so when the air is nearly saturated. With a sensor fitte
 
 ### Telescope motion (accelerometer)
 
-Mounted on a telescope, the meter becomes a motion logger. Once a second the sketch sends the
+Mounted on a telescope, the meter becomes a motion logger. Switch the page to **Telescope** with
+the Station / Telescope buttons at the top (the board remembers it for every device); in
+**Station** mode, the default for a meter fixed in place, the Telescope motion card is hidden.
+The accelerometer still flags off-zenith readings in either mode. Once a second the sketch sends the
 accelerometer's mean (gravity, so the tilt), its spread (vibration), the biggest jolt and, with
 the LSM9DS1, the turn rate and the magnetic field. The **Telescope motion** card shows:
 

@@ -10,7 +10,7 @@
 {
   const _fetch = window.fetch.bind(window), _D = Date;
   const data = _fetch("demo.json").then(r => r.json());
-  let shift = 0, t0 = _D.now(), unit = "F";
+  let shift = 0, t0 = _D.now(), unit = "F", mode = "telescope";
   data.then(d => { const c = d.current[d.current.length - 1]; shift = Date.parse(c.utc) - _D.now(); });
   class FakeDate extends _D {
     constructor(...a) { if (a.length) super(...a); else super(_D.now() + shift); }
@@ -34,11 +34,12 @@
     if (post) {
       if (p === "/api/settings/units") { unit = JSON.parse(init.body || "{}").unit === "C" ? "C" : "F"; return json({ temp_unit: unit }); }
       if (p === "/api/time/browser") return json({ ok: true });
+      if (p === "/api/settings/mode") { mode = JSON.parse(init.body || "{}").mode === "station" ? "station" : "telescope"; return json({ mode }); }
       return json({ ok: false, error: NOPE });
     }
     if (p === "/api/current") {
       const c = d.current[Math.floor((_D.now() - t0) / 3000) % d.current.length];
-      return json({ ...c, temp_unit: unit });
+      return json({ ...c, temp_unit: unit, mode });
     }
     if (p === "/api/history") {
       const h = q.get("hours"), keys = Object.keys(d.history).map(Number);
@@ -268,6 +269,9 @@
   </span>
   <span id="svc" class="tag" title="Point ASCOM / NMEA clients here">–</span>
   <a href="/csv" title="Tonight's log">CSV log</a>
+  <div class="seg mode" role="group" aria-label="Where the meter is">
+    <button data-mode="station" aria-pressed="true" title="Fixed in place, looking straight up">Station</button><button data-mode="telescope" aria-pressed="false" title="Riding on a telescope: shows the Telescope motion card">Telescope</button>
+  </div>
   <div class="seg units" role="group" aria-label="Temperature units">
     <button data-u="F" aria-pressed="true">°F</button><button data-u="C" aria-pressed="false">°C</button>
   </div>
@@ -755,6 +759,21 @@ function setUnit(u, save) {
   }
 }
 document.querySelectorAll(".seg.units button").forEach(b => b.onclick = () => setUnit(b.dataset.u, true));
+// station / telescope mode: the board stores it, so every device shows the same cards
+let MODE = "station", modePending = false;
+function setMode(m, save) {
+  if (m !== "station" && m !== "telescope") return;
+  MODE = m;
+  document.querySelectorAll(".seg.mode button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === MODE)));
+  if (MODE === "station") $("scopeCard").hidden = true;
+  else if (lastMotion) renderScope(lastMotion, lastPointing);
+  if (save) {
+    modePending = true;
+    api("/api/settings/mode", { mode: m }).catch(e => msg(e.message)).finally(() => modePending = false);
+  }
+}
+document.querySelectorAll(".seg.mode button").forEach(b => b.onclick = () => setMode(b.dataset.mode, true));
+let lastMotion = null, lastPointing = null;
 let lastHist = null;
 
 // display mode: light / dark (default) / night (red only); remembered on this device
@@ -955,7 +974,8 @@ function evText(e) {
 }
 function renderScope(m, pt) {
   m = m || {};
-  $("scopeCard").hidden = !m.available;
+  lastMotion = m; lastPointing = pt;
+  $("scopeCard").hidden = !m.available || MODE === "station";
   const sp = $("sqmPoint"), showPt = !!pt;
   for (const el of document.querySelectorAll(".pt")) el.hidden = !showPt;
   if (pt) sp.textContent = pt.moving ? "moving: not a zenith reading" : pt.zenith ? `zenith (${pt.alt_deg.toFixed(0)}° up)` : `aimed ${pt.alt_deg.toFixed(0)}° up: not a zenith reading`;
@@ -1003,6 +1023,7 @@ async function refresh() {
   try {
     const d = await api("/api/current");
     if (d.temp_unit && d.temp_unit !== UNIT && !unitPending) { setUnit(d.temp_unit, false); return; }
+    if (d.mode && d.mode !== MODE && !modePending) setMode(d.mode, false);
     const s = d.sqm, t = d.tsl2591, e = d.environment;
     lastCloud = d.cloud;
     const live = t.available && !t.stale;
