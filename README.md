@@ -407,9 +407,13 @@ with its motor box and polar-scope cap, the declination housing across the top, 
 saddle and bar, tube rings, and the counterweight on its shaft.
 
 **Model…** sets the sizes so it looks like your rig: pick a telescope (80 mm or 120–130 mm
-refractor, 8″ or 11″ SCT, 8″ Newtonian, 8″ RC) and a mount class (EQ5, EQ6, or large like an
-EQ8 or CEM120), or type the tube length and diameter, the rings (saddle to tube), the distance
-from the RA axis to the saddle, the mount head's width, the counterweight shaft, and the stand
+refractor, 8″ or 11″ SCT, 8″ Newtonian, 8″ RC) and a mount class (EQ5, EQ6, large like an
+EQ8 or CEM120, Astro-Physics Mach2 class, or strain-wave like an AM5 / RST-135 or the larger
+AM7 / RST-300). The mount class also picks the head's look: **EQ6 style** (white castings, yoke
+and polar-scope cap), **Mach2 style** (dark, solid castings with drive boxes on both axes) or
+**Strain-wave** (compact squared-off blocks, no counterweight unless you give it a shaft
+length), which you can also choose on its own under **Head**. Or type the tube length and diameter, the rings (saddle to tube), the distance
+from the RA axis to the saddle, the mount head's width, the counterweight shaft (0 for none), and the stand
 (a steel **pier**, the default, or a steel tripod) with its height to the mount head, in
 millimetres. The telescope sits as far out from the RA axis as on the
 real mount, and the whole model is scaled to fit the sky dome. The model and the mount type are
