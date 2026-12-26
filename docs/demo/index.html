@@ -208,6 +208,7 @@
   #tTable tr.on td { color: var(--accent); }
   @media (max-width: 640px) { .trends .wide { display: none; } }
   #msg, #lmsg { min-height: 1.4em; font-size: 13px; }
+  #histMsg { color: var(--bad); font-size: 12px; margin: 0 0 6px; }
   #msg.err, #lmsg.err { color: var(--bad); } #msg.ok, #lmsg.ok { color: var(--good); }
   .logs .row label { color: var(--dim); font-size: 13px; display: flex; gap: 8px; align-items: center; }
   .logs p { margin: 0 0 10px; color: var(--dim); font-size: 13px; }
@@ -475,6 +476,7 @@
           <option value="d31">1 month</option><option value="d92">3 months</option><option value="d183">6 months</option>
           <option value="d274">9 months</option><option value="d365">12 months</option><option value="d730">24 months</option></select>
       </span></h2>
+    <div class="hint" id="histMsg" hidden></div>
     <div class="plot hist"><canvas id="chart"></canvas><div class="tip"></div></div>
     <div class="row" style="margin-top:6px;font-size:13px;color:var(--dim)">
       <span><span style="color:var(--chart)">●</span> <span id="histL">mag/arcsec² (left)</span></span>
@@ -1415,18 +1417,36 @@ $("fNtp").onsubmit = async ev => {
   } catch (e) { ltMsg(e.message); }
 };
 
+// A failed or interrupted load (the board busy at start-up, a refresh mid-request, a dropped
+// connection) used to leave the charts blank until the next 30 s update: now it says why and
+// tries again after 3, 6, 12 ... s.
+let histRetry = null, histFails = 0, histSeq = 0;
 async function loadHistory() {
-  const v = $("hours").value;
+  const v = $("hours").value, seq = ++histSeq;
+  clearTimeout(histRetry);
   try {
+    let h;
     if (v.startsWith("d")) {                     // months: one point per night, from the log files
       const days = +v.slice(1);
-      lastHist = { long: true, days, nights: (await api(`/api/trends?nights=${days}`)).nights };
-    } else lastHist = await api(`/api/history?hours=${v}`);
+      h = { long: true, days, nights: (await api(`/api/trends?nights=${days}`)).nights };
+    } else h = await api(`/api/history?hours=${v}`);
+    if (seq !== histSeq) return;                 // a newer load (another span picked) won
+    lastHist = h;
     drawHistory();
-  } catch (e) {}
+    histFails = 0;
+    $("histMsg").hidden = true;
+  } catch (e) {
+    if (seq !== histSeq) return;
+    histFails++;
+    const wait = Math.min(30, 3 * 2 ** (histFails - 1));
+    const m = $("histMsg");
+    m.hidden = false; m.className = "hint err";
+    m.textContent = `Couldn't ${lastHist ? "update" : "load"} the charts (${e.message}); trying again in ${wait} s.`;
+    histRetry = setTimeout(loadHistory, wait * 1000);
+  }
 }
 function drawHistory() {
-  if (!lastHist) return;
+  if (!lastHist || !$("chart").clientWidth) return;     // not laid out yet: the size watcher draws it
   const long = !!lastHist.long;
   $("histL").textContent = long ? "nightly median, Moon down, mag/arcsec² (left)" : "mag/arcsec² (left)";
   $("histR").textContent = long ? `daily low–high band and mean, ${TU()} (right)` : `temperature ${TU()} (right)`;
@@ -2081,11 +2101,16 @@ async function openNight(date, scroll) {
   if (scroll) $("tNight").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
+let trendRetry = null, trendFails = 0;
 async function loadTrends() {
-  try { tData = await api(`/api/trends?nights=${$("tNights").value}`); }
+  clearTimeout(trendRetry);
+  try { tData = await api(`/api/trends?nights=${$("tNights").value}`); trendFails = 0; }
   catch (e) {
-    const why = e.message === OLD_APP ? OLD_APP : "Couldn't load trends: " + e.message;
+    trendFails++;
+    const wait = Math.min(60, 5 * 2 ** (trendFails - 1));
+    const why = e.message === OLD_APP ? OLD_APP : `Couldn't load trends (${e.message}); trying again in ${wait} s.`;
     $("tTable").tBodies[0].innerHTML = `<tr><td colspan="11" style="color:var(--bad)">${why}</td></tr>`;
+    if (e.message !== OLD_APP) trendRetry = setTimeout(loadTrends, wait * 1000);
     return;
   }
   const sel = $("tNight"), keep = sel.value;
@@ -2301,6 +2326,10 @@ $("retSave").onclick = async () => {
 
 $("hours").onchange = loadHistory;
 window.addEventListener("resize", () => { drawHistory(); redrawTrends(); });
+if (window.ResizeObserver) {                     // draw once the chart has a size, and again when it changes
+  let w0 = 0;
+  new ResizeObserver(() => { const w = $("chart").clientWidth; if (w && w !== w0) { w0 = w; drawHistory(); } }).observe($("chart"));
+}
 
 refresh(); loadHistory(); loadLogs(); loadTrends();
 setInterval(() => { if (!$("logCard").contains(document.activeElement)) loadLogs(); }, 120000);   // keep the logging tag current
