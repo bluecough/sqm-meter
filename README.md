@@ -295,7 +295,7 @@ it.
 steel in a mount shifts the field. The app keeps still readings at up to 40 orientations while
 the telescope moves between targets, fits the hard-iron offset once they cover enough of the
 sky, and picks the axis mapping that keeps the field's dip angle the same at every orientation
-(as it is for a fixed place). That takes 6 to 12 targets spread over 25° or more of altitude.
+(as it is for a fixed place). That takes 6 to 10 targets spread over 25° or more of altitude.
 The azimuth is then magnetic; point at a known object (or read your mount's azimuth), type
 its azimuth and press **Align** to turn it into true azimuth. Near the zenith there's no
 azimuth. Steel nearby bends the field differently at different pointings, so treat azimuth and

@@ -138,7 +138,7 @@ def learn_compass(samples, north=True):
     dirs = [_norm(m) for _, m in samples]
     mspread = max(_angle(a, b) for i, a in enumerate(dirs) for b in dirs[i + 1:] if a and b)
     centers = [(0.0, 0.0, 0.0)]
-    if len(samples) >= 10 and mspread >= 60:          # enough of the sphere to fit the hard-iron offset
+    if len(samples) >= 8 and mspread >= 60:           # enough of the sphere to fit the hard-iron offset
         c = sphere_center([m for _, m in samples])
         r = [math.dist(m, c) for _, m in samples] if c else []
         if c and r and statistics.pstdev(r) < 0.1 * statistics.fmean(r) and 15 < statistics.fmean(r) < 120 \
