@@ -1276,6 +1276,50 @@ function eqPose(d, flip, G) {
   return { P, D, s, head, Q, O, dec, ha: ha > 12 ? ha - 24 : ha };
 }
 
+// The sky dome is centred on the mount, but the telescope sits out to one side, so a point on the
+// dome straight out from the centre isn't along the tube. Sky points are drawn where the tube's
+// own axis, carried on from its front end, meets the dome: then the line out of the tube is
+// parallel to it, as it should be.
+function s3eqOn() { return S3.mount === "eq" && S3.pose && S3.pose.azKnown && clk.lat != null; }
+function s3tubeO(v, G) { return s3eqOn() ? eqPose(v, S3.flip, G).O : [0, 0, 0]; }
+function s3hit(F, v) {                                            // F + t·v on the unit sphere, t >= 0
+  const b = v3dot(F, v), c = v3dot(F, F) - 1, t = -b + Math.sqrt(Math.max(0, b * b - c));
+  return v3add(F, v, t);
+}
+function s3sky(v, G) { return s3hit(s3tubeO(v, G), v); }
+function s3unsky(X, G, near) {                                    // the pointing whose tube axis meets the dome at X
+  if (!s3eqOn()) return v3norm(X);
+  // Two pointings (one each side of the pier) can meet the dome at the same place, so search the
+  // sky and take the one that fits, nearest to where the target was; then home in on it.
+  const err = (a, z) => { const q = s3sky(v3dir(a, z), G); return Math.hypot(q[0] - X[0], q[1] - X[1], q[2] - X[2]); };
+  const nv = near || v3norm(X), cells = [];
+  for (let a = -10; a <= 90; a += 2) for (let z = 0; z < 360; z += 2) cells.push([a, z, err(a, z)]);
+  cells.sort((p, q) => p[2] - q[2]);
+  const seeds = [];                                               // the best few, well apart
+  for (const c of cells) {
+    if (seeds.length >= 6 || c[2] > 0.2) break;
+    if (seeds.every(sd => Math.acos(Math.max(-1, Math.min(1, v3dot(v3dir(sd[0], sd[1]), v3dir(c[0], c[1]))))) > 8 * R3)) seeds.push(c);
+  }
+  const refine = ([a, z]) => {
+    let e = err(a, z);
+    for (const st of [1, 0.25, 0.05, 0.01]) {
+      for (let moved = true, n = 0; moved && n < 40; n++) {
+        moved = false;
+        for (const [da, dz] of [[st, 0], [-st, 0], [0, st], [0, -st]]) {
+          const a2 = Math.max(-30, Math.min(90, a + da)), z2 = (z + dz + 360) % 360, e2 = err(a2, z2);
+          if (e2 < e) { a = a2; z = z2; e = e2; moved = true; }
+        }
+      }
+    }
+    return [a, z, e];
+  };
+  const sols = (seeds.length ? seeds : cells.slice(0, 1)).map(refine);
+  const good = sols.filter(q => q[2] < 0.004), pool = good.length ? good : [sols.sort((p, q) => p[2] - q[2])[0]];
+  const dist = q => Math.acos(Math.max(-1, Math.min(1, v3dot(v3dir(q[0], q[1]), nv))));
+  const [a, z] = pool.sort((p, q) => dist(p) - dist(q))[0];
+  return v3dir(a, z);
+}
+
 function draw3d() {
   const cv = $("sc3d");
   if (!cv || $("scopeCard").hidden) return;
@@ -1335,10 +1379,12 @@ function draw3d() {
   let note = "drag to turn the view · trail: the last 30 minutes";
   if (!p || !sh) { $("sc3dNote").textContent = "waiting for the accelerometer"; return; }
   // trail of the last half hour
+  const G = s3geo();
   const now = Date.now() / 1000 + clk.off, tr = S3.track.filter(t => t[2] != null && now - t[0] < 1800);
+  const trq = tr.map(t => P(s3sky(v3dir(t[1], t[2]), G)));
   for (let i = 1; i < tr.length; i++) {
     if (tr[i][0] - tr[i - 1][0] > 300) continue;
-    const q0 = P(v3dir(tr[i - 1][1], tr[i - 1][2])), q1 = P(v3dir(tr[i][1], tr[i][2]));
+    const q0 = trq[i - 1], q1 = trq[i];
     g.beginPath(); g.moveTo(q0[0], q0[1]); g.lineTo(q1[0], q1[1]);
     g.strokeStyle = alpha(C.acc, 0.12 + 0.5 * (1 - (now - tr[i][0]) / 1800)); g.lineWidth = 2; g.stroke();
   }
@@ -1348,7 +1394,6 @@ function draw3d() {
   const cyl = (p0, p1, R, col, kind) => parts.push({ c: cyl3(p0, p1, R), col, kind, dep: v3dot(v3mul(v3add(p0, p1), 0.5), cam.c) });
   const d = v3dir(sh.alt, sh.az);
   let pose = null, otaFront;
-  const G = s3geo();
   if (eq) {
     pose = eqPose(d, S3.flip, G);
     const { P: Pa, D, s: sd, head, Q, O } = pose, L2 = G.ota_len / 2;
@@ -1380,7 +1425,7 @@ function draw3d() {
     dome(arc(t => v3dir(p.alt, t * 360), 96), C.warn, 1.5, [4, 4], 0.35, 0.8);
     note = "no azimuth yet: the telescope is somewhere on the dashed ring" + (S3.mount === "eq" ? " (the mount shows once it has one)" : "");
   } else if (S3.mount === "eq" && clk.lat == null) note = "the equatorial mount needs the location";
-  const tip = P(d), fq = P(otaFront);
+  const tip = P(s3hit(otaFront, d)), fq = P(otaFront);
   g.beginPath(); g.moveTo(fq[0], fq[1]); g.lineTo(tip[0], tip[1]); g.setLineDash([3, 3]); g.strokeStyle = alpha(C.acc, 0.8); g.lineWidth = 1.2; g.stroke(); g.setLineDash([]);
   if (p.azKnown) {
     g.beginPath(); g.arc(tip[0], tip[1], 4.5, 0, 2 * Math.PI); g.fillStyle = C.acc; g.fill();
@@ -1390,7 +1435,7 @@ function draw3d() {
     const gd = v3dir(S3.tgt.alt, S3.tgt.az ?? sh.az);
     const gO = eq ? eqPose(gd, S3.flip, G).O : [0, 0, 0];
     drawCyl(g, P, cam, cyl3(v3add(gO, gd, -G.ota_len / 2), v3add(gO, gd, G.ota_len / 2), G.ota_d / 2), C.warn, "ghost", C);
-    const gq = P(gd);
+    const gq = P(s3hit(v3add(gO, gd, G.ota_len / 2), gd));
     g.beginPath(); g.arc(gq[0], gq[1], 8, 0, 2 * Math.PI); g.strokeStyle = C.warn; g.lineWidth = 2; g.stroke();
     label(gq, `${S3.tgt.alt.toFixed(1)}°` + (S3.tgt.az != null ? ` · ${S3.tgt.az.toFixed(1)}°` : ""), C.warn);
     note = "drag the dashed telescope (or tap the sky) to where it really points";
@@ -1411,7 +1456,8 @@ function s3pick(x, y) {
     const f = v3add(base, c.c, Math.sqrt(q)), b = v3add(base, c.c, -Math.sqrt(q));
     v = f[2] >= 0 ? f : b[2] >= 0 ? b : [f[0], f[1], 0];
   } else v = [base[0], base[1], Math.max(0, base[2])];
-  return v3altaz(v3norm(v));
+  const t = S3.tgt, near = t ? v3dir(t.alt, t.az ?? (S3.shown ? S3.shown.az : 0)) : null;
+  return v3altaz(s3unsky(v3norm(v), s3geo(), near));
 }
 {
   const cv = $("sc3d");
@@ -1420,7 +1466,7 @@ function s3pick(x, y) {
     const [x, y] = at(ev);
     let mode = "orbit";
     if (S3.fix && S3.tgt && S3.geo && S3.shown) {
-      const q = S3.geo.proj(v3dir(S3.tgt.alt, S3.tgt.az ?? S3.shown.az));
+      const q = S3.geo.proj(s3sky(v3dir(S3.tgt.alt, S3.tgt.az ?? S3.shown.az), s3geo()));
       if (Math.hypot(q[0] - x, q[1] - y) < 24) mode = "ghost";
     }
     S3.drag = { mode, x, y, x0: x, y0: y, moved: false };
