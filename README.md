@@ -126,8 +126,12 @@ run down the wall) to the GPS antenna.
    entering its hole, and screw it up with the M2.5 screws into the lid's pilots, snug, not
    tight: the TPU ring and washer take up the slack. Then push the MLX90614 up until its flange
    presses the washer, and solder its leads from underneath.
-5. **Harness.** Solder the 7 harness wires (see `pcb/README.md`) and plug their right-angle pins
-   into the UNO Q.
+5. **Harness.** Either plug a Qwiic cable from the board's J4 into the Modulino Thermo's spare
+   socket and solder just the three GPS wires (D0, D1, D2), or solder the full 7-wire harness
+   (both in `pcb/README.md`), and plug their right-angle pins
+   into the UNO Q. With the Qwiic option both Qwiic cables (UNO Q to Modulino, Modulino to J4)
+   go through the 9.5 mm hole into the pod: feed the plugs through one at a time, then seal
+   round the cables with foam or putty.
 6. **SMA.** Push the TPU plug onto the SMA jack's thread, flange outwards. Lower the lid onto the
    base: the jack drops into the slot in the USB-C wall with the plug filling it. Screw the lid
    down (M3 × 12–16 mm, the lid is 5 mm thick now).

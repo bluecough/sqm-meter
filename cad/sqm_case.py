@@ -223,7 +223,7 @@ POD_IN_X = 16.0                  # back wall -> panel inner face
 POD_IN_Y = 63.0                  # room for a Qwiic plug + bend at either end
 POD_TOP = IH + LID_T             # flush with the lid top
 PANEL_T = 2.4                    # panel front and roof thickness
-SLEEVE_HOLE = 8.0                # Qwiic plug passes through, then seal
+SLEEVE_HOLE = 9.5                # two Qwiic cables (UNO Q -> Modulino -> daughter board), plugs one at a time; then seal
 
 
 # ---------------------------------------------------------------- helpers
@@ -327,7 +327,7 @@ POD_PF = POD_XI + POD_IN_X                        # panel inner face
 POD_Y0 = IY / 2 - POD_IN_Y / 2
 ROOF_Z0 = POD_TOP - PANEL_T                       # top of pod walls / underside of roof
 MOD_ZC = (-F + ROOF_Z0) / 2                       # Modulino board centre height
-WIRE_Z = ROOF_Z0 - 8.0
+WIRE_Z = ROOF_Z0 - 9.5           # hole and sleeve stay under the wall top
 PANEL_SCREWS = [(POD_X0 + POD_BACK / 2, IY / 2 + s * 20.0) for s in (-1, 1)]
 
 

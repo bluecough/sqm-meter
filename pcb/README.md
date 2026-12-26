@@ -21,7 +21,29 @@ Header pins and holes are checked against the UNO R3 drawing (3V3, SCL, SDA, D0,
 all land on the UNO Q's own pins). v3 plugs straight in; it needs its own case layout, not made
 yet.
 
-## v2 in the case: the harness
+## v2 in the case: Qwiic cable plus 3 wires (simplest)
+
+The board's Qwiic socket **J4** is wired straight to its 3.3 V, GND, SDA and SCL, so one Qwiic
+cable powers the board and carries every I2C part on it (TSL2591, BMP581, MLX90614, LSM9DS1). The
+UNO Q has one Qwiic connector and the Modulino Thermo uses it, so chain them:
+**UNO Q → Modulino Thermo → J4** (the Modulino has two Qwiic sockets; no addresses clash). The
+sketch looks for every sensor on both buses, so nothing needs changing in software.
+
+Only the GPS's serial line isn't on Qwiic (its I2C pins are left open on v2), so add three
+wires, about 15 cm, soldered into v2's holes from underneath, with a 3-pin **right-angle** male
+header piece at the UNO Q end:
+
+| v2 hole | Wire to UNO Q pin |
+|---|---|
+| bottom edge, group of 8, hole 8 | **D0** (UNO Q RX, from the GPS's TX) |
+| bottom edge, group of 8, hole 7 | **D1** (UNO Q TX, to the GPS's RX) |
+| bottom edge, group of 8, hole 6 | **D2** (GPS PPS; optional, the software doesn't use it yet) |
+
+The Qwiic cable carries the common ground, so the GPS wires need no ground of their own. Hold
+v2 component side up with the SMA jack on the left to count the holes (see below). The board
+draws about 35–70 mA at 3.3 V, mostly the GPS while it gets a fix.
+
+## v2 in the case: the full harness (no Qwiic cable)
 
 Solder 7 wires, about 15 cm long, into v2's header holes (from underneath, solder on top). At
 the UNO Q end, use **right-angle** 2.54 mm male header pins (they sit only ~3 mm above the
