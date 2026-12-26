@@ -49,6 +49,8 @@ calibration (zero point, offset, dark), keeps history, logs CSV, and serves:
   POST /api/settings/units        {"unit": "C"}   temperature units for the page and Siri
   POST /api/settings/mode         {"mode": "telescope"}   "station" (fixed, looking up) or "telescope"
                                   (riding on a telescope: the page shows the Telescope motion card)
+  POST /api/settings/ui           {"theme": "night", "folds": {"cal": true}, "pos_fade": 3600, "flip": false}
+                                  the page's display choices, shared by every device (in /api/current as "ui")
   POST /api/settings/weather      {"enabled": false}  stop the Open-Meteo lookup
   GET  /api/alert                 clear-sky alert: settings (no password), tonight's verdict, last sent
   POST /api/settings/alert        {"enabled", "mqtt", "host", "port", "user", "password", "topic",
@@ -1428,6 +1430,38 @@ def act_units(body):
     save_settings()
     return {"temp_unit": u}
 
+UI_FADES = (0, 900, 3600, 10800)
+
+def act_ui(body):
+    """The page's display choices, kept on the board so every device shows the same: theme,
+    which cards are folded, the GPS-position fade, and the 3D view's pier side."""
+    u = dict(settings.get("ui") or {})
+    if "theme" in body:
+        if body["theme"] not in ("dark", "light", "night"):
+            raise ValueError("theme must be dark, light or night")
+        u["theme"] = body["theme"]
+    if "folds" in body:
+        if not isinstance(body["folds"], dict):
+            raise ValueError("folds must be {card: true/false}")
+        f = dict(u.get("folds") or {})
+        for k, v in body["folds"].items():
+            if re.fullmatch(r"[a-z0-9_-]{1,24}", str(k)) and isinstance(v, bool):
+                f[str(k)] = v
+        u["folds"] = dict(list(f.items())[:24])
+    if "pos_fade" in body:
+        try:
+            v = int(body["pos_fade"])
+        except (TypeError, ValueError):
+            v = None
+        if v not in UI_FADES:
+            raise ValueError("pos_fade must be 0, 900, 3600 or 10800")
+        u["pos_fade"] = v
+    if "flip" in body:
+        u["flip"] = bool(body["flip"])
+    settings["ui"] = u
+    save_settings()
+    return {"ui": u}
+
 def act_mode(body):
     m = str(body.get("mode", "")).lower()
     if m not in ("station", "telescope"):
@@ -2121,6 +2155,7 @@ ACTIONS = {"/api/calibration/reference": act_reference,
            "/api/motion/compass/reset": act_motion_compass_reset,
            "/api/settings/units": act_units,
            "/api/settings/mode": act_mode,
+           "/api/settings/ui": act_ui,
            "/api/settings/scope3d": act_scope_model,
            "/api/settings/weather": act_weather,
            "/api/settings/alert": act_alert_settings,
@@ -2305,6 +2340,7 @@ def view_current():
             "calibration": cal_summary(), "utc": utc(),
             "time": CLOCK.status(), "location": site_view(),
             "temp_unit": settings.get("temp_unit", "F"), "mode": settings.get("mode", "station"),
+            "ui": settings.get("ui") or {},
             "sky": (sky_state() or {}).get("now"),
             "services": {"alpaca_port": ALPACA_PORT, "nmea_tcp_port": NMEA_PORT}}
 
