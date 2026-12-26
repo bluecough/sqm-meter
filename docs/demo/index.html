@@ -1658,7 +1658,17 @@ $("reset").onclick = async () => {
 // ---------------------------------------------------------------- trends
 const DAY = 86400, M_DEG = 111320, RADS = Math.PI / 180;
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const cssv = n => getComputedStyle(document.body).getPropertyValue(n).trim();
+// Chart colours come from the page's CSS variables. Some browsers now and then hand back empty
+// values just after a reload (the canvases then drew in black); fall back to the same palette.
+const PALETTE = {"dark":{"--bg":"#0b0e14","--panel":"#131824","--line":"#232b3b","--text":"#d9dee8","--dim":"#8691a8","--accent":"#7fb2ff","--good":"#6fd39a","--warn":"#f2b94b","--bad":"#ff7a7a","--chart":"#7fb2ff","--chart2":"#f2b94b","--chart3":"#4fd1c5","--chart4":"#c39bff"},"light":{"--bg":"#f3f5f9","--panel":"#ffffff","--line":"#d6dce6","--text":"#18202c","--dim":"#5a6578","--accent":"#2563eb","--good":"#15803d","--warn":"#b45309","--bad":"#c62828","--chart":"#2563eb","--chart2":"#c2410c","--chart3":"#0f8a7e","--chart4":"#7c3aed"},"night":{"--bg":"#000","--panel":"#0d0000","--line":"#2a0000","--text":"#ff3b30","--dim":"#a3221b","--accent":"#ff3b30","--good":"#ff3b30","--warn":"#ff6a4d","--bad":"#ff8c75","--chart":"#ff3b30","--chart2":"#a3221b","--chart3":"#ff6a4d","--chart4":"#8c1c14"}};
+let paletteWarned = false;
+const cssv = n => {
+  const v = getComputedStyle(document.body).getPropertyValue(n).trim() || getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  if (v) return v;
+  const cl = document.body.classList, th = cl.contains("night") ? "night" : cl.contains("light") ? "light" : "dark";
+  if (!paletteWarned) { paletteWarned = true; console.warn("chart colours: CSS variable", n, "came back empty; using the built-in palette"); }
+  return PALETTE[th][n] || PALETTE.dark[n] || "#888";
+};
 const pad2 = v => String(v).padStart(2, "0");
 const mean = v => v.reduce((a, b) => a + b, 0) / v.length;
 const median = v => { const s = [...v].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
@@ -2326,6 +2336,9 @@ $("retSave").onclick = async () => {
 
 $("hours").onchange = loadHistory;
 window.addEventListener("resize", () => { drawHistory(); redrawTrends(); });
+// redraw once the page is fully shown (a reload restored from cache, or a tab brought back)
+window.addEventListener("pageshow", () => { drawHistory(); redrawTrends(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { drawHistory(); redrawTrends(); } });
 if (window.ResizeObserver) {                     // draw once the chart has a size, and again when it changes
   let w0 = 0;
   new ResizeObserver(() => { const w = $("chart").clientWidth; if (w && w !== w0) { w0 = w; drawHistory(); } }).observe($("chart"));
