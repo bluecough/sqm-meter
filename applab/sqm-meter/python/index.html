@@ -123,6 +123,7 @@
   .evlist { list-style: none; padding: 0; margin: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
   .evlist li { padding: 3px 0; border-top: 1px solid var(--line); } .evlist li:first-child { border-top: 0; }
   .evlist time { color: var(--dim); margin-right: 6px; }
+  .addon .zen { margin: 10px 0 0; font-size: 14px; font-variant-numeric: tabular-nums; } .addon .zen .hint { margin: 0; }
   .lt .hint, .tn .hint { color: var(--dim); font-size: 12px; margin: 10px 0 0; }
   .tnnext { font-size: 22px; font-weight: 650; line-height: 1.2; margin: 4px 0 12px; font-variant-numeric: tabular-nums; }
   .tnbar { position: relative; height: 26px; border-radius: 6px; overflow: hidden; background: var(--line); }
@@ -340,6 +341,9 @@
       <h3>Recent slews and bumps</h3>
       <ul class="evlist" id="scEvents"><li style="color:var(--dim)">none yet</li></ul>
       <details><summary>Pointing axis and compass</summary>
+        <p class="zen" title="The point straight overhead: right ascension = local sidereal time, declination = latitude, from the GPS position and the board's clock. These are coordinates of date (JNow); if your mount software wants J2000 it lands about 0.3° away, which is fine for this">
+          Zenith now: <b>RA <span id="zRA">–</span></b> · <b>Dec <span id="zDec">–</span></b><br>
+          <span class="hint">GoTo these on the mount, wait for “still”, then press Set zenith.</span></p>
         <div class="row"><button type="button" id="scZenith">Set zenith: the telescope points straight up now</button>
           <button type="button" id="scZenReset">Use the board's own axis</button></div>
         <form id="fAlign" class="row">
@@ -813,6 +817,13 @@ function hms(h) { const s = Math.floor(h * 3600 + 1e-6) % 86400;
 function tickClock() {
   const t = Date.now() / 1000 + clk.off;
   $("lst").textContent = clk.lon == null ? "needs a location" : hms(lstHours(t, clk.lon));
+  if (clk.lon == null || clk.lat == null) { $("zRA").textContent = $("zDec").textContent = "needs a location"; }
+  else {                                         // the zenith: RA = local sidereal time, Dec = latitude
+    const [h, m, sec] = hms(lstHours(t, clk.lon)).split(":");
+    $("zRA").textContent = `${h}h ${m}m ${sec}s`;
+    const a = Math.abs(clk.lat), D = Math.floor(a), M = Math.floor((a - D) * 60), S = Math.round(((a - D) * 60 - M) * 60);
+    $("zDec").textContent = `${clk.lat < 0 ? "−" : "+"}${D}° ${String(S === 60 ? M + 1 : M).padStart(2, "0")}′ ${String(S === 60 ? 0 : S).padStart(2, "0")}″`;
+  }
   $("lst").title = clk.lon == null ? "" : `at longitude ${clk.lon.toFixed(3)}° (${clk.lonSrc === "GPS" ? "GPS fix" : clk.lonSrc})`;
   let tz = clk.tz, how = clk.zip ? `${ZIP_LANDS.includes(clk.country || "US") ? "ZIP" : "postcode"} ${clk.zip}` : "entered location";
   if (!tz) { tz = Intl.DateTimeFormat().resolvedOptions().timeZone; how = "this browser"; }
@@ -1038,6 +1049,7 @@ async function refresh() {
     const loc = d.location || {}, man = loc.manual || {};
     clk.off = d.time && d.time.time ? d.time.time - Date.now() / 1000 : 0;
     clk.lon = g.fix && g.longitude != null ? g.longitude : loc.in_use ? loc.in_use.lon : null;
+    clk.lat = g.fix && g.latitude != null ? g.latitude : loc.in_use ? loc.in_use.lat : null;
     clk.lonSrc = g.fix && g.longitude != null ? "GPS" : loc.in_use ? loc.in_use.source : null;
     clk.tz = man.tz || null; clk.zip = man.zip || null; clk.country = man.country || null;
     const use = loc.in_use;                  // Astrospheric forecast link, built from the location in use
